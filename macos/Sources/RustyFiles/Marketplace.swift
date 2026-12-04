@@ -138,7 +138,9 @@ enum Marketplace {
     static var sourceDir: URL { root.appendingPathComponent("source", isDirectory: true) }
     static var installedDir: URL { root.appendingPathComponent("installed", isDirectory: true) }
 
-    /// The sources packages are listed from (the local folder only, for now).
+    /// The sources packages are listed from: the user's local folder only. No package comes with
+    /// rustyfiles; the app has the Marketplace, and every package is one the user adds (a
+    /// community index would be another source).
     static var sources: [PackageSource] { [LocalPackageSource(root: sourceDir)] }
 
     static var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }

@@ -37,8 +37,8 @@ enum MarketplacePage {
         changed()
         let card = StatusCenter.shared.add(title: String(localized: "Installing \(name)"), folder: nil, cancel: nil)
         Task.detached(priority: .userInitiated) {
-            // the local source is the only one for now; a remote one would come with its listing
-            let result = Result { try Marketplace.install(listing, source: LocalPackageSource(root: Marketplace.sourceDir)) }
+            // from the local folder that offered it; a remote source would come with its listing
+            let result = Result { try Marketplace.install(listing, source: LocalPackageSource(root: listing.location.deletingLastPathComponent())) }
             await MainActor.run {
                 busy = nil
                 switch result {
@@ -60,7 +60,7 @@ enum MarketplacePage {
         var rows: [SettingsRow] = [.section(String(localized: "Marketplace"))]
         rows.append(.card(
             title: String(localized: "Packages add right-click actions and filters"),
-            detail: String(localized: "A package is a set of programs of its own: rustyfiles shows what it adds and runs its programs, never its code inside rustyfiles. Packages come from \((Marketplace.sourceDir.path as NSString).abbreviatingWithTildeInPath) for now."),
+            detail: String(localized: "A package is a set of programs of its own: rustyfiles shows what it adds and runs its programs, never its code inside rustyfiles. Put a package's folder or .zip in \((Marketplace.sourceDir.path as NSString).abbreviatingWithTildeInPath), then click Look again."),
             icon: "store", control: .buttons([
                 (String(localized: "Look again"), { listed = nil; problem = nil; read() }),
                 (String(localized: "Open folder"), {
