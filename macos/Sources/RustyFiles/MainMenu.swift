@@ -24,6 +24,9 @@ enum MainMenu {
             NSApp.servicesMenu = services
             NSApp.windowsMenu = window
             NSApp.helpMenu = help
+            // AppKit fills the menu it is given with the Services and Quick Actions that take
+            // what the first responder offers (the selected files, see FileTableView)
+            NSApp.servicesMenu = services
         }
         // Settings › Keyboard shortcuts
         Shortcuts.apply(bar)
