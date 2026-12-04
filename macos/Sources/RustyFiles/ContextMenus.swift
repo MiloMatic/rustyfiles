@@ -190,6 +190,67 @@ enum MenuActions {
     static let rotatable: Set<String> = ["jpg", "jpeg", "jfif", "jpe", "png", "bmp", "tif", "tiff", "gif", "ico", "heic", "webp"]
     static let pictures: Set<String> = ["jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff", "webp", "jfif", "heic", "avif"]
     static let fonts: Set<String> = ["ttf", "otf", "ttc", "fon"]
+
+    /// Markup, the editor extension macOS offers any app for one picture or PDF (the one
+    /// Finder's Quick Actions open too). nil when it doesn't take `urls`.
+    static func markupService(for urls: [URL]) -> NSSharingService? {
+        guard urls.count == 1, let s = NSSharingService(named: NSSharingService.Name("com.apple.MarkupUI.Markup")),
+              s.canPerform(withItems: urls) else { return nil }
+        return s
+    }
+
+    /// Opens `url` in Markup over `window`. Done saves the edited picture over `url`, as
+    /// Finder's Markup does; Cancel leaves it. `done` runs once Markup is closed, saved or not.
+    static func markup(_ url: URL, with service: NSSharingService, window: NSWindow?, done: @escaping () -> Void) {
+        let d = MarkupSession(url: url, window: window, done: done)
+        service.delegate = d
+        MarkupSession.current = d  // the service holds its delegate weakly
+        service.perform(withItems: [url])
+    }
+}
+
+/// Tells Markup which window to open over, and writes back what it returns.
+private final class MarkupSession: NSObject, NSSharingServiceDelegate {
+    static var current: MarkupSession?
+    private let url: URL
+    private weak var window: NSWindow?
+    private let done: () -> Void
+
+    init(url: URL, window: NSWindow?, done: @escaping () -> Void) {
+        self.url = url
+        self.window = window
+        self.done = done
+    }
+
+    func sharingService(_ s: NSSharingService, sourceWindowForShareItems items: [Any], sharingContentScope: UnsafeMutablePointer<NSSharingService.SharingContentScope>) -> NSWindow? {
+        window
+    }
+
+    // Done: Markup is an editor, so it hands back the edited picture (an item provider in the
+    // file's own type) instead of saving it, and the app that opened it writes it.
+    func sharingService(_ s: NSSharingService, didShareItems items: [Any]) {
+        let provider = items.compactMap { $0 as? NSItemProvider }.first
+            ?? items.compactMap { ($0 as? NSExtensionItem)?.attachments?.first }.first
+        guard let provider, let type = provider.registeredTypeIdentifiers.first else { return finish() }
+        let url = url
+        provider.loadDataRepresentation(forTypeIdentifier: type) { data, error in
+            var failure = error
+            if let data {
+                do { try data.write(to: url, options: .atomic) } catch { failure = error }
+            }
+            DispatchQueue.main.async {
+                if let failure { NSAlert(error: failure).runModal() }
+                self.finish()
+            }
+        }
+    }
+
+    func sharingService(_ s: NSSharingService, didFailToShareItems items: [Any], error: Error) { finish() }
+
+    private func finish() {
+        done()
+        Self.current = nil
+    }
 }
 
 extension FileOps {
