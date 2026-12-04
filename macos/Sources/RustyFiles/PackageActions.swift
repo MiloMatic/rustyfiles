@@ -1,0 +1,155 @@
+import AppKit
+import UniformTypeIdentifiers
+
+/// Marketplace packages' right-click actions (contributes.contextActions): rustyfiles draws
+/// them in the files' menu and runs the package's program with the selected paths, off the
+/// main thread, with a Status Center card for its progress and its errors.
+///
+/// THE PROGRAM'S SIDE (marketplace/README.md): "{paths}" in its args stands for the selected
+/// paths, one argument each, and "{folder}" for the folder shown. It may print JSON lines on
+/// stdout: {"type":"progress","done":3,"total":10} moves the card, {"type":"created","path":…}
+/// names a file it made, selected once the folder is listed again. It ends with exit code 0, or
+/// another one with the reason on stderr.
+@MainActor
+enum PackageActions {
+    struct Offer {
+        let package: InstalledPackage
+        let action: PackageManifest.ContextAction
+    }
+
+    /// The actions of the packages that are on which take every one of `urls`.
+    static func offers(for urls: [URL]) -> [Offer] {
+        guard !urls.isEmpty else { return [] }
+        let types = urls.map { u -> UTType? in
+            (try? u.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: u.pathExtension)
+        }
+        var out: [Offer] = []
+        for p in EnabledPackages.all {
+            for a in p.manifest.contributes.contextActions ?? [] {
+                if urls.count > 1, a.multiple != true { continue }
+                let wanted = (a.fileTypes ?? []).compactMap { UTType($0) }
+                let fits = wanted.isEmpty || types.allSatisfy { t in t.map { t in wanted.contains { t.conforms(to: $0) } } ?? false }
+                if fits { out.append(Offer(package: p, action: a)) }
+            }
+        }
+        return out
+    }
+
+    /// The packages' section of the files' menu: the actions themselves when there are a few,
+    /// a submenu per package when there are more (so packages can't push the menu off the screen).
+    static func addSection(to b: MenuBuilder, urls: [URL], folder: URL?, done: @escaping ([String]) -> Void) {
+        let offers = offers(for: urls)
+        guard !offers.isEmpty else { return }
+        func add(_ o: Offer, to m: MenuBuilder) {
+            m.add(o.action.title, Marketplace.icon(o.action.icon)) { run(o, urls: urls, folder: folder, done: done) }
+        }
+        b.separator()
+        guard offers.count > 4 else { return offers.forEach { add($0, to: b) } }
+        var ids: [String] = []
+        for o in offers where !ids.contains(o.package.manifest.id) { ids.append(o.package.manifest.id) }
+        for id in ids {
+            let mine = offers.filter { $0.package.manifest.id == id }
+            b.sub(mine[0].package.manifest.name, "package") { m in mine.forEach { add($0, to: m) } }
+        }
+    }
+
+    /// Runs the action's program on `urls`; `done` gets the names of the files it made.
+    static func run(_ o: Offer, urls: [URL], folder: URL?, done: @escaping ([String]) -> Void) {
+        var args: [String] = []
+        for a in o.action.args ?? ["{paths}"] {
+            switch a {
+            case "{paths}": args += urls.map(\.path)
+            case "{folder}": args.append((folder ?? urls[0].deletingLastPathComponent()).path)
+            default: args.append(a)
+            }
+        }
+        let process = Process()
+        process.executableURL = o.package.program(o.action.program)
+        process.arguments = args
+        process.currentDirectoryURL = folder ?? urls[0].deletingLastPathComponent()
+        var env = ProcessInfo.processInfo.environment
+        env["RF_PACKAGE_DIR"] = o.package.dir.path
+        process.environment = env
+        let out = Pipe(), err = Pipe()
+        process.standardOutput = out
+        process.standardError = err
+        process.standardInput = FileHandle.nullDevice
+
+        let title = urls.count == 1 ? "\(o.action.title): \(urls[0].lastPathComponent)" : String(localized: "\(o.action.title): \(urls.count) items")
+        let log = PackageOutput()
+        let card = StatusCenter.shared.add(title: title, folder: nil, cancel: { log.stopped = true; process.terminate() })
+        out.fileHandleForReading.readabilityHandler = { h in
+            let lines = log.takeLines(h.availableData)
+            for line in lines {
+                guard let msg = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+                switch msg["type"] as? String {
+                case "progress":
+                    let d = (msg["done"] as? NSNumber)?.uint64Value ?? 0, t = (msg["total"] as? NSNumber)?.uint64Value ?? 0
+                    DispatchQueue.main.async { card.update(done: d, total: t) }
+                case "created":
+                    if let p = msg["path"] as? String { log.created(URL(fileURLWithPath: p).lastPathComponent) }
+                default: break
+                }
+            }
+        }
+        err.fileHandleForReading.readabilityHandler = { h in log.addError(h.availableData) }
+        process.terminationHandler = { p in
+            out.fileHandleForReading.readabilityHandler = nil
+            err.fileHandleForReading.readabilityHandler = nil
+            log.addError(err.fileHandleForReading.readDataToEndOfFile())
+            let status = p.terminationStatus, reason = p.terminationReason
+            let made = log.createdNames, message = log.errorText
+            DispatchQueue.main.async {
+                if reason == .uncaughtSignal && log.stopped {
+                    card.cancelled()
+                } else if status == 0 {
+                    card.succeed()
+                } else {
+                    card.fail(message.isEmpty ? String(localized: "\(o.package.manifest.name) stopped with code \(Int(status)).") : message)
+                }
+                // the folder is listed again either way: a failed run may have made some files
+                done(made)
+            }
+        }
+        do {
+            try process.run()
+        } catch {
+            card.fail(error.localizedDescription)
+        }
+    }
+}
+
+/// What a package's program has said so far, gathered from its pipes' threads.
+private final class PackageOutput: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = Data()
+    private var errors = Data()
+    private var made: [String] = []
+    /// Stopped from its card.
+    var stopped: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _stopped }
+        set { lock.lock(); _stopped = newValue; lock.unlock() }
+    }
+    private var _stopped = false
+
+    func takeLines(_ data: Data) -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        pending.append(data)
+        var lines: [String] = []
+        while let nl = pending.firstIndex(of: 0x0A) {
+            lines.append(String(decoding: pending[pending.startIndex..<nl], as: UTF8.self))
+            pending.removeSubrange(pending.startIndex...nl)
+        }
+        return lines
+    }
+
+    func addError(_ data: Data) { lock.lock(); errors.append(data); lock.unlock() }
+    func created(_ name: String) { lock.lock(); made.append(name); lock.unlock() }
+    var createdNames: [String] { lock.lock(); defer { lock.unlock() }; return made }
+    /// The last lines of stderr, enough for a card.
+    var errorText: String {
+        lock.lock(); defer { lock.unlock() }
+        let text = String(decoding: errors, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.split(separator: "\n").suffix(3).joined(separator: "\n")
+    }
+}
