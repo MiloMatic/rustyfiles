@@ -1889,28 +1889,6 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
                 MenuActions.setPinned(u, !pinned)
             }
         }
-        // Quick Actions, as Finder has them: Rotate, then the actions of the Marketplace packages
-        // that are on (not inside an archive, whose items are no files a program could open), and
-        // Customise… for Settings › Marketplace. Finder's own Markup and the like have no API.
-        let rotatable = exts.allSatisfy(MenuActions.rotatable.contains)
-        let packaged = archive == nil && !PackageActions.offers(for: urls).isEmpty
-        if rotatable || packaged {
-            b.sub(String(localized: "Quick Actions"), "wand-sparkles") { m in
-                if rotatable {
-                    m.add(String(localized: "Rotate left"), "rotate-ccw") { [weak self] in
-                        self?.run { try FileOps.rotate(urls, clockwise: false) } done: { ThumbnailCache.shared.forget(under: urls[0].deletingLastPathComponent().path) }
-                    }
-                    m.add(String(localized: "Rotate right"), "rotate-cw") { [weak self] in
-                        self?.run { try FileOps.rotate(urls, clockwise: true) } done: { ThumbnailCache.shared.forget(under: urls[0].deletingLastPathComponent().path) }
-                    }
-                }
-                if packaged {
-                    PackageActions.addSection(to: m, urls: urls, folder: url?.isFileURL == true ? url : nil) { [weak self] made in self?.reloadSelecting(made) }
-                }
-                m.separator()
-                m.add(String(localized: "Customise…"), "settings") { AppDelegate.shared.frontController?.openSettings(page: .marketplace) }
-            }
-        }
         if urls.count == 1, MenuActions.pictures.contains(exts[0]) {
             b.add(String(localized: "Set as desktop picture"), "monitor") { [weak self] in
                 do { try MenuActions.setDesktopPicture(urls[0]) } catch { self?.onError?(error.localizedDescription) }
@@ -1964,7 +1942,42 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
                 }
             }
         }
+        if archive == nil { quickActionsMenu(b, urls: urls, exts: exts) }
         return Self.pruned(b.done())
+    }
+
+    /// Quick Actions ▸, last in the menu and above the Services macOS adds, in Finder's order:
+    /// Rotate Left (Rotate Right with ⌥), Markup, the actions of the Marketplace packages that
+    /// are on, Customise…. Finder's own Create PDF, Convert Image and Remove Background are
+    /// Shortcuts actions macOS only gives to Finder (a private entitlement), so a package brings
+    /// those; Markup is the system's editor extension, which any app may use.
+    private func quickActionsMenu(_ b: MenuBuilder, urls: [URL], exts: [String]) {
+        let markup = MenuActions.markupService(for: urls)
+        b.separator()
+        b.sub(String(localized: "Quick Actions"), "wand-sparkles") { m in
+            if exts.allSatisfy(MenuActions.rotatable.contains) {
+                let forget = { ThumbnailCache.shared.forget(under: urls[0].deletingLastPathComponent().path) }
+                m.add(String(localized: "Rotate left"), "rotate-ccw") { [weak self] in
+                    self?.run { try FileOps.rotate(urls, clockwise: false) } done: { forget() }
+                }
+                let right = m.add(String(localized: "Rotate right"), "rotate-cw") { [weak self] in
+                    self?.run { try FileOps.rotate(urls, clockwise: true) } done: { forget() }
+                }
+                right.keyEquivalentModifierMask = .option
+                right.isAlternate = true
+            }
+            if let markup {
+                m.add(String(localized: "Markup"), "pencil") { [weak self] in
+                    MenuActions.markup(urls[0], with: markup, window: self?.table.window) {
+                        ThumbnailCache.shared.forget(under: urls[0].deletingLastPathComponent().path)
+                        self?.reloadSelecting(urls.map(\.lastPathComponent))
+                    }
+                }
+            }
+            PackageActions.addSection(to: m, urls: urls, folder: url?.isFileURL == true ? url : nil) { [weak self] made in self?.reloadSelecting(made) }
+            m.separator()
+            m.add(String(localized: "Customise…"), "settings") { AppDelegate.shared.frontController?.openSettings(page: .marketplace) }
+        }
     }
 
     /// Extract ▸ for archive files: here, smartly, to a folder of its own, to a place chosen.
