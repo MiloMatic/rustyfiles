@@ -99,6 +99,10 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     private var propsByName: [String: [ListColumn: String]] = [:]
     var showHidden = AppSettings.showHidden { didSet { if showHidden != oldValue { rearrange() } } }
     var filter = "" { didSet { if filter != oldValue { rearrange() } } }
+    /// The extensions the Marketplace packages' filters keep ([]: all), applied with `filter`.
+    var typeFilter: [String] = []
+    /// Their buttons in the command bar and their programs.
+    lazy var packageFilterBar = PackageFilterBar(list: self)
 
     var onOpenFolder: ((URL) -> Void)?
     var onOpenDiskImage: ((URL) -> Void)?
@@ -846,6 +850,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         self.url = url
         self.archive = archive
         if isGathered != columnsGathered { rebuildColumns() }
+        packageFilterBar.willShow(folder, at: url, showHidden: showHidden)
         arrange(folder)
         hideSettings()
         loadColumnData(url)
@@ -907,6 +912,9 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     var scrollY: CGFloat { (viewMode == .details ? scroll : tileScroll).contentView.bounds.origin.y }
 
     func focus() { table.window?.makeFirstResponder(viewMode.isGrid ? tiles : table) }
+
+    /// Filtered again after `typeFilter` changed.
+    func refilter() { rearrange() }
 
     private func rearrange() {
         guard let folder else { return }
@@ -2845,7 +2853,7 @@ extension FileListController {
         // a grouped list sorts each group's items by the column picked, when it is another one
         let within = groupBy.column.flatMap { $0 == sortKey ? nil : sortKey.sort }
         folder.arrange(column: column, ascending: asc, foldersFirst: first, showHidden: showHidden, filter: filter,
-            thenColumn: within, thenAscending: ascending)
+            extensions: typeFilter, thenColumn: within, thenAscending: ascending)
         foldGroups(folder)
         // the header marks the column picked (the one sorting inside the groups, when grouped)
         header.sortKey = within == nil ? (groupBy.column ?? sortKey) : sortKey

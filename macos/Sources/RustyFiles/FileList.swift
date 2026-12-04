@@ -35,6 +35,14 @@ final class CommandBarView: FlippedView {
     /// Folds every group or opens them all; only while the folder is shown in groups.
     let groups = IconButton(icon: "chevrons-down-up", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Collapse all groups"))
     var showsGroups = false { didSet { if showsGroups != oldValue { needsLayout = true } } }
+    /// The Marketplace packages' filters, before Filter on the right (PackageFilterBar).
+    var packageFilters: [IconButton] = [] {
+        didSet {
+            oldValue.forEach { $0.removeFromSuperview() }
+            packageFilters.forEach(addSubview)
+            needsLayout = true
+        }
+    }
     /// Your own buttons (Settings › Your commands), after the others on the left.
     private(set) var custom: [IconButton] = []
     var onCustom: ((Int) -> Void)?
@@ -110,6 +118,11 @@ final class CommandBarView: FlippedView {
         if shows(.filter) {
             r -= 36
             place(filter, r, 36)
+        }
+        for b in packageFilters.reversed() {
+            let w = b.intrinsicContentSize.width
+            r -= w + 2
+            place(b, r, w)
         }
         if showsGroups {
             r -= 36 + 2

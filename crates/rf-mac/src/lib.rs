@@ -135,7 +135,7 @@ impl Folder {
         let path = PathBuf::from(path);
         let entries = list(&path)?;
         let folder = Folder { path, entries, order: RwLock::new(Vec::new()), homes: Vec::new() };
-        folder.arrange(column, ascending, folders_first, show_hidden, String::new(), None, true);
+        folder.arrange(column, ascending, folders_first, show_hidden, String::new(), Vec::new(), None, true);
         Ok(Arc::new(folder))
     }
 
@@ -156,7 +156,7 @@ impl Folder {
             .collect();
         let (homes, entries): (Vec<PathBuf>, Vec<Entry>) = found.into_iter().unzip();
         let folder = Folder { path: PathBuf::from(label), entries, order: RwLock::new(Vec::new()), homes };
-        folder.arrange(column, ascending, folders_first, show_hidden, String::new(), None, true);
+        folder.arrange(column, ascending, folders_first, show_hidden, String::new(), Vec::new(), None, true);
         Arc::new(folder)
     }
 
@@ -167,6 +167,16 @@ impl Folder {
     /// Rows shown (after the hidden filter).
     pub fn count(&self) -> u32 {
         self.order.read().unwrap().len() as u32
+    }
+
+    /// The items the list can show whatever it is filtered by (hidden ones only with
+    /// `show_hidden`), in no order: what a package's type filter counts (Settings › Marketplace).
+    pub fn all_items(&self, show_hidden: bool) -> Vec<FileItem> {
+        self.entries
+            .iter()
+            .filter(|e| (show_hidden || !e.is_hidden()) && (show_system_files() || !is_system_file(&e.name)))
+            .map(FileItem::from)
+            .collect()
     }
 
     /// Every item in the folder, shown or not.
@@ -208,7 +218,7 @@ impl Folder {
     /// sorted by it, `then_ascending` giving its direction.
     pub fn arrange(
         &self, column: SortColumn, ascending: bool, folders_first: bool, show_hidden: bool, filter: String,
-        then_column: Option<SortColumn>, then_ascending: bool,
+        extensions: Vec<String>, then_column: Option<SortColumn>, then_ascending: bool,
     ) {
         let spec = SortSpec {
             key: column.into(),
@@ -231,6 +241,7 @@ impl Folder {
                 (show_hidden || !e.is_hidden())
                     && (show_system_files() || !is_system_file(&e.name))
                     && (query.is_empty() || query.matches(e.shown()))
+                    && type_filter_ok(e, &extensions)
             })
             .collect();
         idx.par_sort_unstable_by(|&a, &b| {
@@ -242,6 +253,14 @@ impl Folder {
         });
         *self.order.write().unwrap() = idx;
     }
+}
+
+/// A package's type filter (Settings › Marketplace, `extensions`): the items whose extension is
+/// in the list (lower case, as `FileItem.ext`: none for `.gitignore`); "" stands for files with
+/// no extension and "/" for folders. An empty list keeps all. It goes with the name filter,
+/// never in place of it.
+pub(crate) fn type_filter_ok(e: &Entry, extensions: &[String]) -> bool {
+    extensions.is_empty() || extensions.iter().any(|x| if e.is_dir() { x == "/" } else { *x == *e.ext })
 }
 
 /// Which words the number and date formats use: English ("bytes", "2 h ago", decimal point)
@@ -444,6 +463,24 @@ mod folder_size_tests {
 }
 
 #[cfg(test)]
+mod type_filter_tests {
+    use super::type_filter_ok;
+    use rf_core::entry::{Entry, EntryKind};
+
+    #[test]
+    fn keeps_the_types_asked_for() {
+        let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let file = |n: &str| Entry::new(n, EntryKind::File, 0, 0, 0, 0);
+        let dir = |n: &str| Entry::new(n, EntryKind::Dir, 0, 0, 0, 0);
+        assert!(type_filter_ok(&file("a.pdf"), &v(&[])) && type_filter_ok(&dir("x"), &v(&[])));
+        assert!(type_filter_ok(&file("Report.PDF"), &v(&["pdf"])) && !type_filter_ok(&file("a.txt"), &v(&["pdf"])));
+        assert!(type_filter_ok(&file("README"), &v(&[""])) && type_filter_ok(&file(".gitignore"), &v(&[""])));
+        assert!(!type_filter_ok(&file("README"), &v(&["pdf"])) && !type_filter_ok(&file("a.pdf"), &v(&[""])));
+        assert!(type_filter_ok(&dir("photos"), &v(&["/"])) && !type_filter_ok(&dir("photos.jpg"), &v(&["jpg"])));
+    }
+}
+
+#[cfg(test)]
 mod system_files_tests {
     use super::is_system_file;
 
@@ -528,11 +565,16 @@ mod tests {
         let names: Vec<String> = (0..f.count()).map(|r| f.item(r).unwrap().name).collect();
         assert_eq!(names, ["b.txt", "dir2", "dir10"]);
         assert_eq!(f.total(), 4);
-        f.arrange(SortColumn::Name, true, false, false, "DIR".into(), None, true);
+        f.arrange(SortColumn::Name, true, false, false, "DIR".into(), Vec::new(), None, true);
         assert_eq!(f.count(), 2);
-        f.arrange(SortColumn::Name, true, true, false, String::new(), None, true);
+        // a package's type filter goes with the name filter: folders and .txt, then those with "2"
+        f.arrange(SortColumn::Name, true, false, false, String::new(), vec!["/".into(), "txt".into()], None, true);
+        assert_eq!(f.count(), 3);
+        f.arrange(SortColumn::Name, true, false, false, "2".into(), vec!["/".into(), "txt".into()], None, true);
+        assert_eq!(f.count(), 1);
+        f.arrange(SortColumn::Name, true, true, false, String::new(), Vec::new(), None, true);
         assert_eq!(f.item(0).unwrap().name, "dir2", "folders first");
-        f.arrange(SortColumn::Size, false, false, true, String::new(), None, true);
+        f.arrange(SortColumn::Size, false, false, true, String::new(), Vec::new(), None, true);
         assert_eq!(f.item(0).unwrap().name, "b.txt");
         assert_eq!(f.item(0).unwrap().size, 5);
         assert!(f.row_of(".secret".into()).is_some());
@@ -556,10 +598,10 @@ mod tests {
         at("d.docx", 4_000);
         let f = Folder::open(d.display().to_string(), SortColumn::Name, true, false, false).unwrap();
         // grouped by type (ascending), newest first inside each type
-        f.arrange(SortColumn::Kind, true, false, false, String::new(), Some(SortColumn::Modified), false);
+        f.arrange(SortColumn::Kind, true, false, false, String::new(), Vec::new(), Some(SortColumn::Modified), false);
         let names: Vec<String> = (0..f.count()).map(|r| f.item(r).unwrap().name).collect();
         assert_eq!(names, ["b.dmg", "a.dmg", "d.docx", "c.docx"]);
-        f.arrange(SortColumn::Kind, true, false, false, String::new(), Some(SortColumn::Modified), true);
+        f.arrange(SortColumn::Kind, true, false, false, String::new(), Vec::new(), Some(SortColumn::Modified), true);
         let names: Vec<String> = (0..f.count()).map(|r| f.item(r).unwrap().name).collect();
         assert_eq!(names, ["a.dmg", "b.dmg", "c.docx", "d.docx"]);
         let _ = fs::remove_dir_all(&d);
