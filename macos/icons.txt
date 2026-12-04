@@ -151,3 +151,10 @@ circle-play
 file-down
 magnet
 circle-check
+store
+package
+funnel
+image-minus
+file-image
+images
+image-down
