@@ -1889,12 +1889,26 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
                 MenuActions.setPinned(u, !pinned)
             }
         }
-        if exts.allSatisfy(MenuActions.rotatable.contains) {
-            b.add(String(localized: "Rotate right"), "rotate-cw") { [weak self] in
-                self?.run { try FileOps.rotate(urls, clockwise: true) } done: { ThumbnailCache.shared.forget(under: urls[0].deletingLastPathComponent().path) }
-            }
-            b.add(String(localized: "Rotate left"), "rotate-ccw") { [weak self] in
-                self?.run { try FileOps.rotate(urls, clockwise: false) } done: { ThumbnailCache.shared.forget(under: urls[0].deletingLastPathComponent().path) }
+        // Quick Actions, as Finder has them: Rotate, then the actions of the Marketplace packages
+        // that are on (not inside an archive, whose items are no files a program could open), and
+        // Customise… for Settings › Marketplace. Finder's own Markup and the like have no API.
+        let rotatable = exts.allSatisfy(MenuActions.rotatable.contains)
+        let packaged = archive == nil && !PackageActions.offers(for: urls).isEmpty
+        if rotatable || packaged {
+            b.sub(String(localized: "Quick Actions"), "wand-sparkles") { m in
+                if rotatable {
+                    m.add(String(localized: "Rotate left"), "rotate-ccw") { [weak self] in
+                        self?.run { try FileOps.rotate(urls, clockwise: false) } done: { ThumbnailCache.shared.forget(under: urls[0].deletingLastPathComponent().path) }
+                    }
+                    m.add(String(localized: "Rotate right"), "rotate-cw") { [weak self] in
+                        self?.run { try FileOps.rotate(urls, clockwise: true) } done: { ThumbnailCache.shared.forget(under: urls[0].deletingLastPathComponent().path) }
+                    }
+                }
+                if packaged {
+                    PackageActions.addSection(to: m, urls: urls, folder: url?.isFileURL == true ? url : nil) { [weak self] made in self?.reloadSelecting(made) }
+                }
+                m.separator()
+                m.add(String(localized: "Customise…"), "settings") { AppDelegate.shared.frontController?.openSettings(page: .marketplace) }
             }
         }
         if urls.count == 1, MenuActions.pictures.contains(exts[0]) {
@@ -1933,12 +1947,6 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         selectMenu(b)
         for (i, c) in QuickCommands.all.enumerated() where c.inMenu && archive == nil {
             b.add(c.name, "zap") { [weak self] in self?.runQuickCommand(i) }
-        }
-        // Settings › Marketplace: the actions of the packages that are on (not inside an archive,
-        // whose items are no files a program could open)
-        if archive == nil {
-            PackageActions.addSection(to: b, urls: urls, folder: url?.isFileURL == true ? url : nil) { [weak self] made in self?.reloadSelecting(made) }
-            b.separator()
         }
         b.menu.addItem(FerryMenu.make(for: urls))
         if singleDir, let u = urls.first {

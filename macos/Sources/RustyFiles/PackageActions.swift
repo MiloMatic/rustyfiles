@@ -35,21 +35,14 @@ enum PackageActions {
         return out
     }
 
-    /// The packages' section of the files' menu: the actions themselves when there are a few,
-    /// a submenu per package when there are more (so packages can't push the menu off the screen).
+    /// The packages' part of the files' Quick Actions submenu: their actions one after another,
+    /// as Finder lists its own, with a line between packages. It is a submenu already, so a
+    /// package's actions get no submenu of their own.
     static func addSection(to b: MenuBuilder, urls: [URL], folder: URL?, done: @escaping ([String]) -> Void) {
-        let offers = offers(for: urls)
-        guard !offers.isEmpty else { return }
-        func add(_ o: Offer, to m: MenuBuilder) {
-            m.add(o.action.title, Marketplace.icon(o.action.icon)) { run(o, urls: urls, folder: folder, done: done) }
-        }
-        b.separator()
-        guard offers.count > 4 else { return offers.forEach { add($0, to: b) } }
-        var ids: [String] = []
-        for o in offers where !ids.contains(o.package.manifest.id) { ids.append(o.package.manifest.id) }
-        for id in ids {
-            let mine = offers.filter { $0.package.manifest.id == id }
-            b.sub(mine[0].package.manifest.name, "package") { m in mine.forEach { add($0, to: m) } }
+        var last: String?
+        for o in offers(for: urls) {
+            if o.package.manifest.id != last { b.separator(); last = o.package.manifest.id }
+            b.add(o.action.title, Marketplace.icon(o.action.icon)) { run(o, urls: urls, folder: folder, done: done) }
         }
     }
 
