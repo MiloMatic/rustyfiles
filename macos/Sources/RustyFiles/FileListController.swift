@@ -1926,6 +1926,12 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         for (i, c) in QuickCommands.all.enumerated() where c.inMenu && archive == nil {
             b.add(c.name, "zap") { [weak self] in self?.runQuickCommand(i) }
         }
+        // Settings › Marketplace: the actions of the packages that are on (not inside an archive,
+        // whose items are no files a program could open)
+        if archive == nil {
+            PackageActions.addSection(to: b, urls: urls, folder: url?.isFileURL == true ? url : nil) { [weak self] made in self?.reloadSelecting(made) }
+            b.separator()
+        }
         b.menu.addItem(FerryMenu.make(for: urls))
         if singleDir, let u = urls.first {
             b.separator()
