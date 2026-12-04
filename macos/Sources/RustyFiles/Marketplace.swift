@@ -42,6 +42,8 @@ struct PackageManifest: Codable, Sendable, Equatable {
         let fileTypes: [String]?
         /// Whether it is offered for more than one selected item.
         let multiple: Bool?
+        /// Actions with the same submenu title are shown together in that submenu (Convert Image ▸).
+        let submenu: String?
         let program: String
         let args: [String]?
     }

@@ -36,13 +36,19 @@ enum PackageActions {
     }
 
     /// The packages' part of the files' Quick Actions submenu: their actions one after another,
-    /// as Finder lists its own, with a line between packages. It is a submenu already, so a
-    /// package's actions get no submenu of their own.
+    /// as Finder lists its own, those that share a `submenu` title together in that submenu.
     static func addSection(to b: MenuBuilder, urls: [URL], folder: URL?, done: @escaping ([String]) -> Void) {
-        var last: String?
-        for o in offers(for: urls) {
-            if o.package.manifest.id != last { b.separator(); last = o.package.manifest.id }
-            b.add(o.action.title, Marketplace.icon(o.action.icon)) { run(o, urls: urls, folder: folder, done: done) }
+        let offers = offers(for: urls)
+        func add(_ o: Offer, to m: MenuBuilder) {
+            m.add(o.action.title, Marketplace.icon(o.action.icon)) { run(o, urls: urls, folder: folder, done: done) }
+        }
+        var shown: Set<String> = []
+        for o in offers {
+            guard let sub = o.action.submenu else { add(o, to: b); continue }
+            let key = o.package.manifest.id + "/" + sub
+            guard shown.insert(key).inserted else { continue }
+            let mine = offers.filter { $0.package.manifest.id == o.package.manifest.id && $0.action.submenu == sub }
+            b.sub(sub, Marketplace.icon(mine[0].action.icon)) { m in mine.forEach { add($0, to: m) } }
         }
     }
 
@@ -68,7 +74,8 @@ enum PackageActions {
         process.standardError = err
         process.standardInput = FileHandle.nullDevice
 
-        let title = urls.count == 1 ? "\(o.action.title): \(urls[0].lastPathComponent)" : String(localized: "\(o.action.title): \(urls.count) items")
+        let name = o.action.submenu.map { "\($0) › \(o.action.title)" } ?? o.action.title
+        let title = urls.count == 1 ? "\(name): \(urls[0].lastPathComponent)" : String(localized: "\(name): \(urls.count) items")
         let log = PackageOutput()
         let card = StatusCenter.shared.add(title: title, folder: nil, cancel: { log.stopped = true; process.terminate() })
         out.fileHandleForReading.readabilityHandler = { h in
