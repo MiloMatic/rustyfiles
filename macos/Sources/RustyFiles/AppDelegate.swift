@@ -124,6 +124,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NotificationCenter.default.post(name: .rfSettingsChanged, object: nil, userInfo: ["key": "accent"])
             }
         }
+        // The selected files go to Services and Quick Actions as file URLs: without this
+        // AppKit never asks the list for them, so neither the Services menu nor the list's
+        // right-click menu showed any (FileTableView / TileCollectionView validRequestor)
+        NSApp.registerServicesMenuSendTypes([.fileURL], returnTypes: [])
         NSApp.mainMenu = MainMenu.make()
         DefaultFileManager.listenForReveal()
         // Settings › File organizer: automatic rules watch their folders
