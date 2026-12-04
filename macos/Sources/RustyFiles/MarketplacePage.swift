@@ -1,0 +1,116 @@
+import AppKit
+
+/// Settings › Marketplace: the packages the sources offer and the ones installed, each with
+/// Install, Update, Turn on/off and Uninstall (as other apps' extension managers).
+@MainActor
+enum MarketplacePage {
+    /// The listings as last read (read when the page is first shown, and by "Look again").
+    private static var listed: [PackageListing]?
+    private static var reading = false
+    private static var busy: String?
+    private static var problem: String?
+
+    private static func changed() {
+        EnabledPackages.reload()
+        NotificationCenter.default.post(name: .rfSettingsChanged, object: nil, userInfo: ["key": "marketplace"])
+    }
+
+    private static func read() {
+        guard !reading else { return }
+        reading = true
+        Task.detached(priority: .utility) {
+            let result = Result { try Marketplace.list() }
+            await MainActor.run {
+                reading = false
+                switch result {
+                case .success(let l): listed = l; problem = nil
+                case .failure(let e): problem = e.localizedDescription
+                }
+                changed()
+            }
+        }
+    }
+
+    private static func install(_ listing: PackageListing) {
+        let name = listing.manifest.name
+        busy = String(localized: "Installing \(name)…")
+        changed()
+        let card = StatusCenter.shared.add(title: String(localized: "Installing \(name)"), folder: nil, cancel: nil)
+        Task.detached(priority: .userInitiated) {
+            // the local source is the only one for now; a remote one would come with its listing
+            let result = Result { try Marketplace.install(listing, source: LocalPackageSource(root: Marketplace.sourceDir)) }
+            await MainActor.run {
+                busy = nil
+                switch result {
+                case .success: card.succeed(); problem = nil
+                case .failure(let e): card.fail(e.localizedDescription); problem = e.localizedDescription
+                }
+                changed()
+            }
+        }
+    }
+
+    private static func attempt(_ work: () throws -> Void) {
+        do { try work(); problem = nil } catch { problem = error.localizedDescription }
+        changed()
+    }
+
+    static func rows() -> [SettingsRow] {
+        if listed == nil && problem == nil { read() }
+        var rows: [SettingsRow] = [.section(String(localized: "Marketplace"))]
+        rows.append(.card(
+            title: String(localized: "Packages add right-click actions and filters"),
+            detail: String(localized: "A package is a set of programs of its own: rustyfiles shows what it adds and runs its programs, never its code inside rustyfiles. Packages come from \((Marketplace.sourceDir.path as NSString).abbreviatingWithTildeInPath) for now."),
+            icon: "store", control: .buttons([
+                (String(localized: "Look again"), { listed = nil; problem = nil; read() }),
+                (String(localized: "Open folder"), {
+                    try? FileManager.default.createDirectory(at: Marketplace.sourceDir, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(Marketplace.sourceDir)
+                }),
+            ])))
+        if let problem { rows.append(.card(title: problem, detail: nil, icon: "triangle-alert", control: .none)) }
+        if let busy { rows.append(.card(title: busy, detail: nil, icon: "download", control: .none)) }
+
+        let installed = Marketplace.installed()
+        let offered = listed ?? []
+        if offered.isEmpty && installed.isEmpty && listed != nil {
+            rows.append(.card(title: String(localized: "No packages yet"), detail: String(localized: "Put a package folder or .zip in the folder above, then click Look again."), icon: "package", control: .none))
+        }
+        // the installed ones first, then the ones only offered
+        var ids = installed.map(\.manifest.id)
+        ids += offered.map(\.manifest.id).filter { !ids.contains($0) }
+        for id in ids {
+            let have = installed.first { $0.manifest.id == id }
+            let offer = offered.first { $0.manifest.id == id }
+            guard let m = have?.manifest ?? offer?.manifest else { continue }
+            var buttons: [(String, () -> Void)] = []
+            if let have {
+                if let offer, Addons.newer(offer.manifest.version, than: have.manifest.version) {
+                    buttons.append((String(localized: "Update to \(offer.manifest.version)"), { install(offer) }))
+                }
+                buttons.append(have.enabled
+                    ? (String(localized: "Turn off"), { attempt { try Marketplace.setEnabled(id, false) } })
+                    : (String(localized: "Turn on"), { attempt { try Marketplace.setEnabled(id, true) } }))
+                buttons.append((String(localized: "Uninstall"), { attempt { try Marketplace.uninstall(id) } }))
+            } else if let offer {
+                buttons.append((String(localized: "Install"), { install(offer) }))
+            }
+            let state: String
+            if let have {
+                state = have.enabled ? String(localized: "Version \(have.manifest.version), on") : String(localized: "Version \(have.manifest.version), off")
+            } else {
+                state = String(localized: "Version \(m.version), not installed")
+            }
+            let adds = [
+                (m.contributes.contextActions ?? []).isEmpty ? nil : String(localized: "right-click actions"),
+                (m.contributes.toolbarFilters ?? []).isEmpty ? nil : String(localized: "a filter in the command bar"),
+            ].compactMap { $0 }
+            var detail = state
+            if let a = m.author { detail += " · " + a }
+            if !adds.isEmpty { detail += " · " + String(localized: "Adds \(adds.joined(separator: ", "))") }
+            if let d = m.description { detail += "\n" + d }
+            rows.append(.card(title: m.name, detail: detail, icon: Marketplace.icon(m.contributes.contextActions?.first?.icon ?? m.contributes.toolbarFilters?.first?.icon ?? "package"), control: .buttons(buttons)))
+        }
+        return rows
+    }
+}

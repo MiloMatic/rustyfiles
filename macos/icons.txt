@@ -147,3 +147,10 @@ move-horizontal
 star
 coffee
 message-square
+store
+package
+funnel
+image-minus
+file-image
+images
+image-down
