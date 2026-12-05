@@ -53,6 +53,10 @@ enum SettingsPage: CaseIterable {
 enum SettingsRow {
     case section(String)
     case sidebarSectionOrder
+    /// A short muted text with buttons at its right, for what a whole page is about
+    /// (Marketplace), under a heading when `title` is not empty: not a card, so it is not taken
+    /// for one of the items.
+    case intro(title: String, detail: String, buttons: [(String, () -> Void)])
     case card(title: String, detail: String?, icon: String?, control: SettingsControl)
     /// A card with a list under it (startup pages, folder aliases, rules…): each entry with a
     /// Remove button, the card's own buttons at its right.
@@ -64,6 +68,7 @@ enum SettingsRow {
         switch self {
         case .section: ""
         case .sidebarSectionOrder: String(localized: "Sidebar sections").lowercased()
+        case .intro(let title, let detail, _): (title + " " + detail).lowercased()
         case .card(let title, let detail, _, _): (title + " " + (detail ?? "")).lowercased()
         case .list(let title, let detail, _, _, _, _, _): (title + " " + (detail ?? "")).lowercased()
         case .table(let title, let detail, _, _, _, _, _): (title + " " + (detail ?? "")).lowercased()
@@ -1134,6 +1139,8 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
             switch row {
             case .section(let title): v = SectionHeader(title)
             case .sidebarSectionOrder: v = SidebarSectionOrderView()
+            case .intro(let title, let detail, let buttons):
+                v = SectionIntro(title: title, detail: detail, control: ControlRow(buttons.map { PlainButton($0.0, action: $0.1) }))
             case .card(let title, let detail, let icon, let control):
                 let card = SettingsCardView(title: title, detail: detail, icon: icon, control: make(control))
                 // a choice with examples says in its card what the chosen one looks like
@@ -1228,6 +1235,8 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
                 h = list.height(for: width)
             } else if let order = v as? SidebarSectionOrderView {
                 h = order.height(for: width)
+            } else if let intro = v as? SectionIntro {
+                h = intro.height(for: width)
             } else {
                 h = 20 + 20 + 4
             }
@@ -1261,6 +1270,61 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
 }
 
 /// A section header (`pt_5 pb_1`, `text_sm` semibold).
+/// SettingsRow.intro: the heading as SectionHeader draws it, the buttons beside it, and the
+/// text under both in the secondary colour; without a heading the text has the buttons beside it.
+@MainActor
+final class SectionIntro: FlippedView {
+    let title: String
+    private let detail = NSTextField(wrappingLabelWithString: "")
+    private let control: ControlRow
+
+    init(title: String, detail text: String, control: ControlRow) {
+        self.title = title
+        self.control = control
+        super.init(frame: .zero)
+        detail.stringValue = text
+        detail.font = Metrics.textSm
+        detail.isSelectable = false
+        [detail, control].forEach(addSubview)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// With a heading: its line is 20 high from y 20, as in SectionHeader, the buttons centred on
+    /// it and the text under both. Without one: the text from y 8, the buttons at its right.
+    private var textTop: CGFloat { title.isEmpty ? 8 : 20 + 20 + 12 }
+    private func textWidth(_ width: CGFloat) -> CGFloat {
+        title.isEmpty ? width - control.intrinsicContentSize.width - 24 : width
+    }
+    private func textHeight(_ width: CGFloat) -> CGFloat {
+        detail.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: textWidth(width), height: .greatestFiniteMagnitude)).height
+    }
+
+    func height(for width: CGFloat) -> CGFloat {
+        title.isEmpty ? max(textHeight(width), control.intrinsicContentSize.height) + 16 : textTop + textHeight(width) + 8
+    }
+
+    override func layout() {
+        super.layout()
+        let s = control.intrinsicContentSize
+        let th = textHeight(bounds.width)
+        let middle = title.isEmpty ? textTop + max(th, s.height) / 2 : 30
+        control.frame = NSRect(x: bounds.width - s.width, y: middle - s.height / 2, width: s.width, height: s.height)
+        let ty = title.isEmpty ? middle - th / 2 : textTop
+        detail.frame = NSRect(x: 0, y: ty, width: textWidth(bounds.width), height: th)
+        detail.textColor = Palette.of(self).textSecondary
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !title.isEmpty else { return }
+        Draw.text(title, in: NSRect(x: 0, y: 20, width: bounds.width - control.intrinsicContentSize.width - 16, height: 20),
+                  font: NSFont.systemFont(ofSize: 14, weight: .semibold), color: Palette.of(self).text)
+    }
+
+    override func viewDidChangeEffectiveAppearance() { needsLayout = true; needsDisplay = true }
+}
+
 final class SectionHeader: FlippedView {
     let title: String
     let secondary: Bool

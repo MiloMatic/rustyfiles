@@ -71,20 +71,23 @@ enum MarketplacePage {
 
     static func rows() -> [SettingsRow] {
         if listed == nil && problem == nil { read() }
-        var rows: [SettingsRow] = [.section(String(localized: "Marketplace"))]
-        rows.append(.card(
-            title: String(localized: "Packages add right-click actions, filters and more"),
-            detail: String(localized: "A package is a set of programs of its own: rustyfiles shows what it adds and runs its programs, never its code inside rustyfiles. Put a package's folder or .zip in \((Marketplace.sourceDir.path as NSString).abbreviatingWithTildeInPath), then click Look again."),
-            icon: "store", control: .buttons([
+        // what packages are, with the buttons for the whole page beside the heading; the
+        // packages follow under a heading of their own, so this is not taken for one of them
+        // (no heading of its own: the page's title is Marketplace already)
+        var rows: [SettingsRow] = [.intro(
+            title: "",
+            detail: String(localized: "Packages add right-click actions, filters and more. A package is a set of programs of its own: rustyfiles shows what it adds and runs its programs, never its code inside rustyfiles. Put a package's folder or .zip in \((Marketplace.sourceDir.path as NSString).abbreviatingWithTildeInPath), then click Look again."),
+            buttons: [
                 (String(localized: "Look again"), { listed = nil; problem = nil; read() }),
                 (String(localized: "Open folder"), {
                     try? FileManager.default.createDirectory(at: Marketplace.sourceDir, withIntermediateDirectories: true)
                     NSWorkspace.shared.open(Marketplace.sourceDir)
                 }),
-            ])))
+            ])]
         if let problem { rows.append(.card(title: problem, detail: nil, icon: "triangle-alert", control: .none)) }
         if let busy { rows.append(.card(title: busy, detail: nil, icon: "download", control: .none)) }
 
+        rows.append(.section(String(localized: "Packages")))
         let installed = Marketplace.installed()
         let offered = listed ?? []
         if offered.isEmpty && installed.isEmpty && listed != nil {
