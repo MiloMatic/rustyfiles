@@ -153,6 +153,11 @@ final class SidebarView: FlippedView {
     private let list = SidebarListView()
     private let divider = Divider()
     private let bottom = SidebarListView()
+    /// The packages' sidebar panels (contributes.panels with place "sidebar"), above Settings;
+    /// they scroll on their own when they would take more than half the sidebar.
+    private let panels = PackagePanelHost(place: "sidebar")
+    private let panelScroll = NSScrollView()
+    private let panelDocument = FlippedView()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -167,6 +172,16 @@ final class SidebarView: FlippedView {
         list.owner = self
         bottom.owner = self
         [scroll, divider, bottom].forEach(addSubview)
+        panelScroll.drawsBackground = false
+        panelScroll.hasVerticalScroller = true
+        panelScroll.autohidesScrollers = true
+        panelScroll.scrollerStyle = .overlay
+        panelScroll.documentView = panelDocument
+        panelScroll.isHidden = true
+        addSubview(panelScroll)
+        panels.onChange = { [weak self] in self?.needsLayout = true }
+        NotificationCenter.default.addObserver(self, selector: #selector(packagesChanged), name: .rfMarketplaceChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(packageContextChanged(_:)), name: .rfPackageContextChanged, object: nil)
         bottom.items = [Item(kind: .settings, title: String(localized: "Settings"), icon: "settings", url: BrowserTab.settingsURL)]
         bottom.hasLens = false
         reload()
@@ -187,6 +202,40 @@ final class SidebarView: FlippedView {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func volumesChanged() { reload() }
+
+    @objc private func packagesChanged() {
+        panels.update(for: nil)
+        panels.cards.forEach { if $0.superview !== panelDocument { panelDocument.addSubview($0) } }
+        panels.context(PackageContext.value(for: window), dark: Palette.of(self).dark)
+        panelScroll.isHidden = panels.cards.isEmpty
+        panelsVisible()
+        needsLayout = true
+    }
+
+    @objc private func packageContextChanged(_ note: Notification) {
+        guard let window, note.object as? NSWindow === window else { return }
+        panels.context(PackageContext.value(for: window), dark: Palette.of(self).dark)
+    }
+
+    /// The panels' programs run while the sidebar is on screen.
+    private func panelsVisible() {
+        panels.setVisible(window != nil && !isHiddenOrHasHiddenAncestor)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { panels.setVisible(false) } else { packagesChanged() }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        panelsVisible()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        panelsVisible()
+    }
 
     /// A pinned folder's icon: the known folders have their own (on macOS icons), as in Finder.
     static func placeIcon(_ url: URL) -> String {
@@ -293,7 +342,21 @@ final class SidebarView: FlippedView {
         let bottomH: CGFloat = 4 + 32 + 4
         bottom.frame = NSRect(x: 0, y: bounds.height - bottomH, width: bounds.width, height: bottomH)
         divider.frame = NSRect(x: 8, y: bottom.frame.minY - 1, width: bounds.width - 16, height: 1)
-        scroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: divider.frame.minY)
+        var listBottom = divider.frame.minY
+        if !panels.cards.isEmpty {
+            let w = bounds.width - 16
+            var y: CGFloat = 0
+            for c in panels.cards {
+                let h = c.layoutCard(width: w)
+                c.frame = NSRect(x: 0, y: y, width: w, height: h)
+                y += h + 8
+            }
+            let h = min(y, floor(bounds.height / 2))
+            panelScroll.frame = NSRect(x: 8, y: divider.frame.minY - h, width: w, height: h)
+            panelDocument.frame = NSRect(x: 0, y: 0, width: w, height: max(y - 8, h))
+            listBottom = panelScroll.frame.minY - 4
+        }
+        scroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: listBottom)
         document.frame = NSRect(x: 0, y: 0, width: scroll.contentSize.width, height: max(list.contentHeight, scroll.contentSize.height))
         list.frame = document.bounds
         placeLens(animated: false)

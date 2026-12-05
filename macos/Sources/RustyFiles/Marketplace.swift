@@ -101,6 +101,41 @@ struct PackageManifest: Codable, Sendable, Equatable {
         var contextActions: [ContextAction]?
         var toolbarFilters: [ToolbarFilter]?
         var detailSections: [DetailSection]?
+        var panels: [Panel]?
+        var webPanels: [WebPanel]?
+    }
+
+    /// A panel the package lays out itself from rustyfiles' controls (marketplace/README.md):
+    /// its program keeps running while the panel is shown and sends the panel's contents as a
+    /// tree of controls in JSON lines; rustyfiles draws them with AppKit, as its own, so a
+    /// package can put any mix of them together without a new rustyfiles (PackagePanels.swift).
+    struct Panel: Codable, Sendable, Equatable {
+        let id: String
+        let title: String
+        let icon: String?
+        /// "sidebar" (above Settings) or "details" (a card in the details pane)
+        let place: String
+        /// For "details": as for DetailSection, the files it is shown for; none: all files.
+        let fileTypes: [String]?
+        let multiple: Bool?
+        let program: String
+        let args: [String]?
+    }
+
+    /// A panel that is a web page of the package's (WKWebView). Only for packages installed
+    /// from Local packages: a web view costs a process and memory a native panel does not, so
+    /// the packages everyone installs from GitHub use `panels` (Marketplace.install refuses them).
+    struct WebPanel: Codable, Sendable, Equatable {
+        let id: String
+        let title: String
+        let icon: String?
+        let place: String
+        let fileTypes: [String]?
+        let multiple: Bool?
+        /// The page, a path inside the package.
+        let html: String
+        /// Its height in points until the page sets one (rustyfiles.setHeight); 200 when none.
+        let height: Double?
     }
 
     /// A command in the right-click menu of files: `program` (a path inside the package) runs
@@ -176,7 +211,7 @@ struct PackageManifest: Codable, Sendable, Equatable {
 
     var programs: [String] {
         (contributes.contextActions ?? []).map(\.program) + (contributes.toolbarFilters ?? []).map(\.program)
-            + (contributes.detailSections ?? []).map(\.program)
+            + (contributes.detailSections ?? []).map(\.program) + (contributes.panels ?? []).map(\.program)
     }
 }
 
@@ -372,6 +407,11 @@ enum Marketplace {
                 throw FileOps.Failure(message: String(localized: "\(m.name)'s files are not the version listed; nothing was installed."))
             }
             try checkPrograms(got, in: staging)
+            // web panels are for the user's own packages only: checked on what was downloaded,
+            // which is what would run, not only on what the index says
+            if !(listing.source is LocalPackageSource), !(got.contributes.webPanels ?? []).isEmpty {
+                throw FileOps.Failure(message: String(localized: "\(m.name) has a web panel. Packages with web panels can only be installed from Local packages, not from \(listing.source.name)."))
+            }
         } catch {
             try? fm.removeItem(at: staging)
             // a refused first install leaves no empty folder behind
@@ -436,6 +476,15 @@ enum Marketplace {
             guard FileManager.default.isExecutableFile(atPath: u.path) else {
                 throw FileOps.Failure(message: String(localized: "\(m.name)'s program \(p) is missing or cannot run."))
             }
+        }
+        for w in m.contributes.webPanels ?? [] {
+            let u = dir.appendingPathComponent(w.html).resolvingSymlinksInPath().standardizedFileURL
+            guard !w.html.hasPrefix("/"), u.path.hasPrefix(base), FileManager.default.fileExists(atPath: u.path) else {
+                throw FileOps.Failure(message: String(localized: "\(m.name)'s web panel \(w.html) is missing or outside its package."))
+            }
+        }
+        for p in (m.contributes.panels ?? []).map(\.place) + (m.contributes.webPanels ?? []).map(\.place) where p != "sidebar" && p != "details" {
+            throw FileOps.Failure(message: String(localized: "\(m.name) has a panel with an unknown place: \(p)"))
         }
     }
 

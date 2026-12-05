@@ -50,6 +50,9 @@ final class PackageSectionsView: FlippedView {
     }
 
     private var shown: [Shown] = []
+    /// The packages' own panels for these files (contributes.panels with place "details"),
+    /// under the sections.
+    private let panels = PackagePanelHost(place: "details")
     private var urls: [URL] = []
     private var folder: URL?
     /// What the cards were made for, to make them again only when that changes.
@@ -57,6 +60,8 @@ final class PackageSectionsView: FlippedView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        panels.onChange = { [weak self] in self?.relayout() }
+        panels.onCreated = { [weak self] made in self?.onDone?(made) }
         NotificationCenter.default.addObserver(forName: .rfMarketplaceChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -70,7 +75,7 @@ final class PackageSectionsView: FlippedView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Whether any section is shown.
-    var isEmpty: Bool { shown.isEmpty }
+    var isEmpty: Bool { shown.isEmpty && panels.cards.isEmpty }
 
     /// The sections for `urls` (the selection; none hides them all).
     func show(_ urls: [URL], folder: URL?) {
@@ -88,7 +93,11 @@ final class PackageSectionsView: FlippedView {
                 shown.append(make(p, s, count: urls.count))
             }
         }
-        isHidden = shown.isEmpty
+        panels.update(for: urls)
+        panels.cards.forEach { if $0.superview !== self { addSubview($0) } }
+        panels.context(PackageContext.Value(folder: folder, selection: urls), dark: Palette.of(self).dark)
+        panels.setVisible(!urls.isEmpty)
+        isHidden = isEmpty
         restyle()
         relayout()
     }
@@ -471,6 +480,11 @@ final class PackageSectionsView: FlippedView {
             s.card.frame = NSRect(x: 0, y: y, width: width, height: cy)
             y += cy + 12
         }
+        for c in panels.cards {
+            let h = c.layoutCard(width: width)
+            c.frame = NSRect(x: 0, y: y, width: width, height: h)
+            y += h + 12
+        }
         return max(y - 12, 0)
     }
 }
@@ -500,7 +514,7 @@ private final class ReportOutput: @unchecked Sendable {
 
 /// The ? beside a report row (`help`): its text shows as soon as the pointer is on it, as a
 /// tooltip would after about a second, which is long for a hint someone is looking for.
-@MainActor private final class HelpIcon: NSImageView {
+@MainActor final class HelpIcon: NSImageView {
     let text: String
     private var tip: NSPanel?
 

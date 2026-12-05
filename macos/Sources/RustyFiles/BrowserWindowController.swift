@@ -549,6 +549,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         l.onChange = { [weak self] in
             guard let self, self.list === l else { return }
             self.updateChrome()
+            self.reportPackageContext()
         }
         l.onError = { [weak self] text in self?.showError(text) }
         l.onReload = { names, rename in pane { $0.reload(selecting: names, rename: rename) }() }
@@ -569,9 +570,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         rightActive = right
         watch()
         updateChrome()
+        reportPackageContext()
         root.needsLayout = true
         leftList.card.needsDisplay = true
         rightList.card.needsDisplay = true
+    }
+
+    /// The sidebar's package panels follow the pane that has the keyboard: its folder and the
+    /// items selected in it (PackageContext).
+    private func reportPackageContext() {
+        let l = list
+        PackageContext.set(PackageContext.Value(folder: l.url?.isFileURL == true ? l.url : nil, selection: l.selectedURLs), window: window)
     }
 
     /// View › Dual Pane: a second folder beside the first in this tab (the same folder to
