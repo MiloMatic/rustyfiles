@@ -1000,7 +1000,12 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged(_:)), name: .rfSettingsChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(ferryChanged), name: .rfFerryChanged, object: nil)
         NotificationCenter.default.addObserver(forName: .rfPackageUpdatesChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.nav.needsDisplay = true }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // updates found while the Marketplace page is open are seen there
+                if self.page == .marketplace { PackageUpdates.markSeen() }
+                self.nav.needsDisplay = true
+            }
         }
         PackageUpdates.check()
         rebuild()
@@ -1040,6 +1045,7 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
         defer { reportFerryPage() }
         page = p
         nav.selected = p
+        if p == .marketplace { PackageUpdates.markSeen() }
         search.stringValue = ""
         query = ""
         rebuild()
@@ -1317,13 +1323,15 @@ final class SettingsNavView: HoverView {
             } else if !isSelected && hot == i {
                 Draw.roundedRect(r, radius: Metrics.radiusSmall, fill: p.hover)
             }
-            // Marketplace with updates waiting: in the accent colour, with how many ("Marketplace (1)")
+            // Marketplace with updates waiting: how many ("Marketplace (1)"), and in the accent
+            // colour until the page has been opened on them (PackageUpdates.markSeen)
             let updates = page == .marketplace ? PackageUpdates.count : 0
+            let fresh = updates > 0 && PackageUpdates.unseen
             let title = updates > 0 ? "\(page.title) (\(updates))" : page.title
             Draw.icon(page.icon, in: NSRect(x: r.minX + 12, y: r.minY, width: 16, height: r.height), size: 16,
-                      color: isSelected || updates > 0 ? p.accent : p.textSecondary)
+                      color: isSelected || fresh ? p.accent : p.textSecondary)
             Draw.text(title, in: NSRect(x: r.minX + 12 + 16 + 12, y: r.minY, width: r.width - 52, height: r.height),
-                      font: isSelected || updates > 0 ? Metrics.textSmMedium : Metrics.textSm, color: updates > 0 ? p.accent : p.text)
+                      font: isSelected || fresh ? Metrics.textSmMedium : Metrics.textSm, color: fresh ? p.accent : p.text)
             if page.isExperimental {
                 // the "Experimental" pill: px 6, 1 px border, 10 pt secondary
                 let label = String(localized: "Experimental")

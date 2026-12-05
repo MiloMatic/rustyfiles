@@ -12,7 +12,7 @@ enum MarketplacePage {
 
     private static func changed() {
         EnabledPackages.reload()
-        if let listed { PackageUpdates.set(PackageUpdates.count(offered: listed, installed: Marketplace.installed())) }
+        if let listed { PackageUpdates.set(PackageUpdates.updates(offered: listed, installed: Marketplace.installed())) }
         NotificationCenter.default.post(name: .rfSettingsChanged, object: nil, userInfo: ["key": "marketplace"])
     }
 
