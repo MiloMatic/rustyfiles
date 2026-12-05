@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 
 extension Notification.Name {
     /// A package was installed, removed, updated, turned on or off.
@@ -31,7 +32,7 @@ enum PackageUpdates {
         guard !checking else { return }
         checking = true
         Task.detached(priority: .utility) {
-            let u = updates(offered: (try? Marketplace.list()) ?? [], installed: Marketplace.installed())
+            let u = updates(offered: Marketplace.list().listings, installed: Marketplace.installed())
             await MainActor.run {
                 checking = false
                 set(u)
@@ -65,9 +66,10 @@ enum PackageUpdates {
 /// toolbar filters, sections in the details pane) and the programs of its own that do it;
 /// rustyfiles draws every menu and control itself and only runs those programs.
 ///
-/// WHERE THEY COME FROM: a `PackageSource`. For now only the local one, a folder with one
-/// package per subfolder or .zip, put there by the user; a remote index can be
-/// another source later without the rest changing.
+/// WHERE THEY COME FROM: a `PackageSource`. The community's packages are listed by index.json in
+/// the rustyfiles-packages repository on GitHub (`RemotePackageSource`); a folder of the user's
+/// own, with one package per subfolder or .zip, is the other source (`LocalPackageSource`), for
+/// a package being made or one passed on by hand.
 ///
 /// WHERE THEY GO: marketplace/installed/<id>/<version>/, with state.json beside the versions
 /// naming the one in use and whether it is on. As with add-ons, an update is unpacked next to
@@ -178,14 +180,21 @@ struct PackageManifest: Codable, Sendable, Equatable {
     }
 }
 
-/// A package a source offers: its manifest and where the source keeps it.
+/// A package a source offers: its manifest, where the source keeps it, and the source itself,
+/// which installs it.
 struct PackageListing: Sendable {
     let manifest: PackageManifest
     let location: URL
+    let source: any PackageSource
+    /// For a download: the zip's SHA-256 as listed, which the file must have, and its size.
+    var sha256: String? = nil
+    var size: UInt64? = nil
 }
 
 /// Where packages come from. Both calls block: they run off the main thread.
 protocol PackageSource: Sendable {
+    /// Where the page says a package comes from ("GitHub").
+    var name: String { get }
     /// What the source offers (one listing per package; a package that cannot be read is left out).
     func list() throws -> [PackageListing]
     /// Puts the package's files (package.json at the top) into the empty folder `dir`.
@@ -195,6 +204,7 @@ protocol PackageSource: Sendable {
 /// A folder with one package per subfolder (with package.json) or per .zip.
 struct LocalPackageSource: PackageSource {
     let root: URL
+    var name: String { String(localized: "your packages folder") }
 
     func list() throws -> [PackageListing] {
         let fm = FileManager.default
@@ -207,9 +217,9 @@ struct LocalPackageSource: PackageSource {
                 let tmp = fm.temporaryDirectory.appendingPathComponent("rf-pkg-\(UUID().uuidString)", isDirectory: true)
                 defer { try? fm.removeItem(at: tmp) }
                 guard (try? Marketplace.unzip(u, into: tmp)) != nil, let m = try? Marketplace.manifest(in: Marketplace.packageTop(tmp)) else { continue }
-                out.append(PackageListing(manifest: m, location: u))
+                out.append(PackageListing(manifest: m, location: u, source: self))
             } else if let m = try? Marketplace.manifest(in: u) {
-                out.append(PackageListing(manifest: m, location: u))
+                out.append(PackageListing(manifest: m, location: u, source: self))
             }
         }
         return out
@@ -218,18 +228,50 @@ struct LocalPackageSource: PackageSource {
     func fetch(_ listing: PackageListing, into dir: URL) throws {
         let fm = FileManager.default
         if listing.location.pathExtension.lowercased() == "zip" {
-            let tmp = dir.appendingPathComponent(".unpack", isDirectory: true)
-            try Marketplace.unzip(listing.location, into: tmp)
-            let top = try Marketplace.packageTop(tmp)
-            for name in try fm.contentsOfDirectory(atPath: top.path) {
-                try fm.moveItem(at: top.appendingPathComponent(name), to: dir.appendingPathComponent(name))
-            }
-            try? fm.removeItem(at: tmp)
+            try Marketplace.unpack(listing.location, into: dir)
         } else {
             for name in try fm.contentsOfDirectory(atPath: listing.location.path) {
                 try fm.copyItem(at: listing.location.appendingPathComponent(name), to: dir.appendingPathComponent(name))
             }
         }
+    }
+}
+
+/// The community's packages: index.json in the rustyfiles-packages repository lists each one's
+/// package.json and its zip (a GitHub release) with the zip's SHA-256, as addons.json does for
+/// add-ons. Only the index is read to list them; a zip is downloaded when the user clicks Install
+/// or Update, and one whose SHA-256 is not the listed one is not installed.
+struct RemotePackageSource: PackageSource {
+    let index: URL
+    var name: String { "GitHub" }
+
+    private struct Index: Decodable { let packages: [Entry] }
+    private struct Entry: Decodable {
+        let manifest: PackageManifest
+        let url: String
+        let sha256: String
+        let size: UInt64?
+    }
+
+    func list() throws -> [PackageListing] {
+        let entries = try JSONDecoder().decode(Index.self, from: Addons.fetch(index)).packages
+        // an entry whose id or version could not be a folder name is left out, as a local one is
+        return entries.compactMap { e in
+            guard let url = URL(string: e.url), (try? Marketplace.check(e.manifest)) != nil else { return nil }
+            return PackageListing(manifest: e.manifest, location: url, source: self, sha256: e.sha256, size: e.size)
+        }
+    }
+
+    func fetch(_ listing: PackageListing, into dir: URL) throws {
+        let data = try Addons.fetch(listing.location, expected: listing.size ?? 0)
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        guard let sha = listing.sha256, digest == sha.lowercased() else {
+            throw FileOps.Failure(message: String(localized: "The download of \(listing.manifest.name) is not the one listed (SHA-256 differs); nothing was installed."))
+        }
+        let zip = FileManager.default.temporaryDirectory.appendingPathComponent("rf-pkg-\(UUID().uuidString).zip")
+        defer { try? FileManager.default.removeItem(at: zip) }
+        try data.write(to: zip)
+        try Marketplace.unpack(zip, into: dir)
     }
 }
 
@@ -254,26 +296,43 @@ enum Marketplace {
     static var sourceDir: URL { root.appendingPathComponent("source", isDirectory: true) }
     static var installedDir: URL { root.appendingPathComponent("installed", isDirectory: true) }
 
-    /// The sources packages are listed from: the user's local folder only. No package comes with
-    /// rustyfiles; the app has the Marketplace, and every package is one the user adds (a
-    /// community index would be another source).
-    static var sources: [PackageSource] { [LocalPackageSource(root: sourceDir)] }
-
     /// Where the community's packages and the guide for making them are; Settings › Marketplace
-    /// links to it (until a community index is a source of its own).
+    /// links to it.
     static let packagesURL = URL(string: "https://github.com/MiloMatic/rustyfiles-packages")!
+    /// The list of the community's packages. RF_MARKETPLACE_INDEX names another one (a URL or a
+    /// file) for testing, and "none" leaves GitHub out.
+    static var indexURL: URL? {
+        guard let s = ProcessInfo.processInfo.environment["RF_MARKETPLACE_INDEX"] else {
+            return URL(string: "https://raw.githubusercontent.com/MiloMatic/rustyfiles-packages/main/index.json")
+        }
+        if s == "none" { return nil }
+        return s.hasPrefix("http") ? URL(string: s) : URL(fileURLWithPath: s)
+    }
+
+    /// The sources packages are listed from: the community's packages on GitHub and the user's
+    /// own folder. No package comes with rustyfiles; every package is one the user adds.
+    static var sources: [PackageSource] {
+        (indexURL.map { [RemotePackageSource(index: $0)] } ?? []) + [LocalPackageSource(root: sourceDir)]
+    }
 
     static var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
 
-    /// Every package the sources offer, the newest version of each id. Blocks.
-    static func list() throws -> [PackageListing] {
+    /// Every package the sources offer, the newest version of each id, and why a source could
+    /// not be read: GitHub out of reach must not hide the user's own folder. Blocks.
+    static func list() -> (listings: [PackageListing], problems: [(title: String, detail: String)]) {
         var best: [String: PackageListing] = [:]
+        var problems: [(title: String, detail: String)] = []
         for source in sources {
-            for l in try source.list() where best[l.manifest.id].map({ Addons.newer(l.manifest.version, than: $0.manifest.version) }) ?? true {
-                best[l.manifest.id] = l
+            do {
+                for l in try source.list() where best[l.manifest.id].map({ Addons.newer(l.manifest.version, than: $0.manifest.version) }) ?? true {
+                    best[l.manifest.id] = l
+                }
+            } catch {
+                // what happened in plain words, the system's own message under it
+                problems.append((String(localized: "The packages on \(source.name) could not be loaded. Check the internet connection, then open this page again."), error.localizedDescription))
             }
         }
-        return best.values.sorted { $0.manifest.name.localizedStandardCompare($1.manifest.name) == .orderedAscending }
+        return (best.values.sorted { $0.manifest.name.localizedStandardCompare($1.manifest.name) == .orderedAscending }, problems)
     }
 
     /// The installed packages, on or off. Blocks briefly (a few small files).
@@ -295,7 +354,7 @@ enum Marketplace {
 
     /// Installs `listing` (or updates to it): unpacked beside the version in use, checked, then
     /// made the one in use. An update keeps the package on or off as it was. Blocks.
-    static func install(_ listing: PackageListing, source: PackageSource) throws {
+    static func install(_ listing: PackageListing) throws {
         let m = listing.manifest
         if let min = m.minAppVersion, Addons.newer(min, than: appVersion) {
             throw FileOps.Failure(message: String(localized: "\(m.name) needs rustyfiles \(min) or later."))
@@ -307,7 +366,7 @@ enum Marketplace {
         let staging = dir.appendingPathComponent(".\(m.version)-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         do {
-            try source.fetch(listing, into: staging)
+            try listing.source.fetch(listing, into: staging)
             let got = try manifest(in: staging)
             guard got.id == m.id, got.version == m.version else {
                 throw FileOps.Failure(message: String(localized: "\(m.name)'s files are not the version listed; nothing was installed."))
@@ -353,11 +412,16 @@ enum Marketplace {
     static func manifest(in dir: URL) throws -> PackageManifest {
         let data = try Data(contentsOf: dir.appendingPathComponent("package.json"))
         let m = try JSONDecoder().decode(PackageManifest.self, from: data)
+        try check(m)
+        return m
+    }
+
+    /// An id and a version that can be folder names (they become installed/<id>/<version>).
+    static func check(_ m: PackageManifest) throws {
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789.-_")
         for s in [m.id, m.version] where s.isEmpty || s.hasPrefix(".") || s.unicodeScalars.contains(where: { !allowed.contains($0) }) {
             throw FileOps.Failure(message: String(localized: "\(m.name)'s package.json has an id or version that is not allowed: \(s)"))
         }
-        return m
     }
 
     /// Every program the manifest names is an executable file inside the package: a path that
@@ -384,6 +448,18 @@ enum Marketplace {
             return dir.appendingPathComponent(inside[0], isDirectory: true)
         }
         throw FileOps.Failure(message: String(localized: "There is no package.json in \(dir.lastPathComponent)."))
+    }
+
+    /// Puts a package zip's files (package.json at the top) into the folder `dir`.
+    static func unpack(_ zip: URL, into dir: URL) throws {
+        let fm = FileManager.default
+        let tmp = dir.appendingPathComponent(".unpack", isDirectory: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try unzip(zip, into: tmp)
+        let top = try packageTop(tmp)
+        for name in try fm.contentsOfDirectory(atPath: top.path) where !name.hasPrefix(".unpack") {
+            try fm.moveItem(at: top.appendingPathComponent(name), to: dir.appendingPathComponent(name))
+        }
     }
 
     /// Unpacks a zip with ditto, as add-ons are.
