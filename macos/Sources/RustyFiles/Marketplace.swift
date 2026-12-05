@@ -73,6 +73,14 @@ struct PackageManifest: Codable, Sendable, Equatable {
         let button: String?
         let program: String
         let args: [String]?
+        /// A program run when the card is shown, whose lines fill it (what it found, and whether
+        /// the button has anything to do); none: the card has no report.
+        let report: Report?
+    }
+
+    struct Report: Codable, Sendable, Equatable {
+        let program: String
+        let args: [String]?
     }
 
     struct ChoiceGroup: Codable, Sendable, Equatable {
