@@ -71,13 +71,14 @@ enum MarketplacePage {
 
     static func rows() -> [SettingsRow] {
         if listed == nil && problem == nil { read() }
-        // what packages are, with the buttons for the whole page beside the heading; the
-        // packages follow under a heading of their own, so this is not taken for one of them
-        // (no heading of its own: the page's title is Marketplace already)
+        // what the Marketplace is, in general (not about the packages one has), with the buttons
+        // for the whole page beside it; the packages follow under a heading of their own, so this
+        // is not taken for one of them (no heading of its own: the page's title is Marketplace)
         var rows: [SettingsRow] = [.intro(
             title: "",
-            detail: String(localized: "Packages add right-click actions, filters and more. A package is a set of programs of its own: rustyfiles shows what it adds and runs its programs, never its code inside rustyfiles. Put a package's folder or .zip in \((Marketplace.sourceDir.path as NSString).abbreviatingWithTildeInPath), then click Look again."),
+            detail: String(localized: "The Marketplace adds packages made by the community and other developers to rustyfiles: right-click actions, cards in the details pane and filters. A package runs programs of its own, never code inside rustyfiles, and can do what you can, so install only packages you trust. Get packages, and learn how to make your own, on GitHub. Put a package's folder or .zip in \((Marketplace.sourceDir.path as NSString).abbreviatingWithTildeInPath), then click Look again."),
             buttons: [
+                (String(localized: "GitHub"), { NSWorkspace.shared.open(Marketplace.packagesURL) }),
                 (String(localized: "Look again"), { listed = nil; problem = nil; read() }),
                 (String(localized: "Open folder"), {
                     try? FileManager.default.createDirectory(at: Marketplace.sourceDir, withIntermediateDirectories: true)
