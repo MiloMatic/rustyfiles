@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// command bar that rustyfiles draws, backed by a program of the package that keeps running
 /// and speaks JSON lines on stdin/stdout (marketplace/README.md):
 ///   host → {"type":"folder","entries":[{"name","ext","uti","isDir"}]}   the folder shown changed
-///   package → {"type":"options","options":[{"id","label","count"}]}
+///   package → {"type":"options","options":[{"id","label","count","children"}]}   children: a submenu
 ///   host → {"type":"select","ids":[…]}
 ///   package → {"type":"predicate","extensions":[…]}   (empty: no filter)
 /// The predicate is declarative so the list is filtered in the Rust core with the name filter,
@@ -20,6 +20,17 @@ struct PackageFilterOption: Equatable {
     let id: String
     let label: String
     let count: Int?
+    /// Shown as a submenu of this option (Images ▸ All, JPEG, PNG); the option itself is then
+    /// only its title, not something to tick.
+    let children: [PackageFilterOption]
+
+    init?(_ o: [String: Any]) {
+        guard let id = o["id"] as? String else { return nil }
+        self.id = id
+        label = o["label"] as? String ?? id
+        count = (o["count"] as? NSNumber)?.intValue
+        children = (o["children"] as? [[String: Any]] ?? []).compactMap(PackageFilterOption.init)
+    }
 }
 
 /// One running filter program, for one list (each pane has its own, so their folders never mix).
@@ -122,10 +133,7 @@ final class PackageFilterSession {
         switch msg["type"] as? String {
         case "options":
             let list = msg["options"] as? [[String: Any]] ?? []
-            options = list.compactMap { o in
-                guard let id = o["id"] as? String else { return nil }
-                return PackageFilterOption(id: id, label: o["label"] as? String ?? id, count: (o["count"] as? NSNumber)?.intValue)
-            }
+            options = list.compactMap(PackageFilterOption.init)
             onOptions?()
         case "predicate":
             onPredicate?((msg["extensions"] as? [String] ?? []).map { $0.lowercased() })
@@ -304,14 +312,21 @@ final class PackageFilterBar {
     private func open(_ s: PackageFilterSession, from button: IconButton) {
         let chosen = Set(choice.ids[s.key] ?? [])
         let b = MenuBuilder()
-        for o in s.options {
+        func add(_ o: PackageFilterOption, to m: MenuBuilder) {
             let title = o.count.map { "\(o.label)  (\($0))" } ?? o.label
-            b.add(title, checked: chosen.contains(o.id)) { [weak self] in
+            guard o.children.isEmpty else {
+                // a submenu with something ticked in it gets a mark too, so a choice is never hidden
+                let item = m.sub(title) { sub in o.children.forEach { add($0, to: sub) } }
+                item.state = o.children.contains { chosen.contains($0.id) } ? .mixed : .off
+                return
+            }
+            m.add(title, checked: chosen.contains(o.id)) { [weak self] in
                 var ids = chosen
                 if ids.contains(o.id) { ids.remove(o.id) } else { ids.insert(o.id) }
                 self?.choose(Array(ids).sorted(), in: s)
             }
         }
+        s.options.forEach { add($0, to: b) }
         if s.options.isEmpty { b.add(String(localized: "Nothing to filter here"), enabled: false) {} }
         b.separator()
         b.add(String(localized: "Clear"), "x", enabled: !chosen.isEmpty) { [weak self] in self?.choose([], in: s) }
