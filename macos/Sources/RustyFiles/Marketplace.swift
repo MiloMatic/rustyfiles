@@ -76,6 +76,14 @@ struct PackageManifest: Codable, Sendable, Equatable {
         /// A program run when the card is shown, whose lines fill it (what it found, and whether
         /// the button has anything to do); none: the card has no report.
         let report: Report?
+        /// A checkbox beside the button (off at first, then as it was last left for this
+        /// section); while it is ticked "{toggle}" in `args` becomes its `value`.
+        let toggle: Toggle?
+    }
+
+    struct Toggle: Codable, Sendable, Equatable {
+        let title: String
+        let value: String
     }
 
     struct Report: Codable, Sendable, Equatable {
