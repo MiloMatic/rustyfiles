@@ -55,7 +55,7 @@ enum SettingsRow {
     /// A short muted text with buttons at its right, for what a whole page is about
     /// (Marketplace), under a heading when `title` is not empty: not a card, so it is not taken
     /// for one of the items.
-    case intro(title: String, detail: String, buttons: [(String, () -> Void)])
+    case intro(title: String, detail: String, buttons: [(String, () -> Void)], link: (String, URL)? = nil)
     case card(title: String, detail: String?, icon: String?, control: SettingsControl)
     /// A card with a list under it (startup pages, folder aliases, rules…): each entry with a
     /// Remove button, the card's own buttons at its right.
@@ -66,7 +66,7 @@ enum SettingsRow {
     var searchText: String {
         switch self {
         case .section: ""
-        case .intro(let title, let detail, _): (title + " " + detail).lowercased()
+        case .intro(let title, let detail, _, let link): (title + " " + detail + " " + (link?.0 ?? "")).lowercased()
         case .card(let title, let detail, _, _): (title + " " + (detail ?? "")).lowercased()
         case .list(let title, let detail, _, _, _, _, _): (title + " " + (detail ?? "")).lowercased()
         case .table(let title, let detail, _, _, _, _, _): (title + " " + (detail ?? "")).lowercased()
@@ -1130,8 +1130,9 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
             let v: NSView
             switch row {
             case .section(let title): v = SectionHeader(title)
-            case .intro(let title, let detail, let buttons):
-                v = SectionIntro(title: title, detail: detail, control: ControlRow(buttons.map { PlainButton($0.0, action: $0.1) }))
+            case .intro(let title, let detail, let buttons, let link):
+                v = SectionIntro(title: title, detail: detail, control: ControlRow(buttons.map { PlainButton($0.0, action: $0.1) }),
+                                 link: link.map { LinkLabel($0.0, url: $0.1) })
             case .card(let title, let detail, let icon, let control):
                 let card = SettingsCardView(title: title, detail: detail, icon: icon, control: make(control))
                 // a choice with examples says in its card what the chosen one looks like
@@ -1265,22 +1266,26 @@ final class SectionIntro: FlippedView {
     let title: String
     private let detail = NSTextField(wrappingLabelWithString: "")
     private let control: ControlRow
+    private let link: LinkLabel?
 
-    init(title: String, detail text: String, control: ControlRow) {
+    init(title: String, detail text: String, control: ControlRow, link: LinkLabel? = nil) {
         self.title = title
         self.control = control
+        self.link = link
         super.init(frame: .zero)
         detail.stringValue = text
         detail.font = Metrics.textSm
         detail.isSelectable = false
         [detail, control].forEach(addSubview)
+        if let link { addSubview(link) }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
     /// With a heading: its line is 20 high from y 20, as in SectionHeader, the buttons centred on
-    /// it and the text under both. Without one: the text from y 8, the buttons at its right.
+    /// it and the text under both (the whole width, so it is not squeezed by the buttons), then
+    /// the link. Without one: the text from y 8, the buttons at its right.
     private var textTop: CGFloat { title.isEmpty ? 8 : 20 + 20 + 12 }
     private func textWidth(_ width: CGFloat) -> CGFloat {
         title.isEmpty ? width - control.intrinsicContentSize.width - 24 : width
@@ -1288,20 +1293,26 @@ final class SectionIntro: FlippedView {
     private func textHeight(_ width: CGFloat) -> CGFloat {
         detail.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: textWidth(width), height: .greatestFiniteMagnitude)).height
     }
+    private var linkHeight: CGFloat { link.map { $0.intrinsicContentSize.height + 12 } ?? 0 }
 
     func height(for width: CGFloat) -> CGFloat {
-        title.isEmpty ? max(textHeight(width), control.intrinsicContentSize.height) + 16 : textTop + textHeight(width) + 8
+        title.isEmpty ? max(textHeight(width) + linkHeight, control.intrinsicContentSize.height) + 16
+            : textTop + textHeight(width) + linkHeight + 8
     }
 
     override func layout() {
         super.layout()
         let s = control.intrinsicContentSize
         let th = textHeight(bounds.width)
-        let middle = title.isEmpty ? textTop + max(th, s.height) / 2 : 30
+        let middle = title.isEmpty ? textTop + max(th + linkHeight, s.height) / 2 : 30
         control.frame = NSRect(x: bounds.width - s.width, y: middle - s.height / 2, width: s.width, height: s.height)
-        let ty = title.isEmpty ? middle - th / 2 : textTop
+        let ty = title.isEmpty ? middle - (th + linkHeight) / 2 : textTop
         detail.frame = NSRect(x: 0, y: ty, width: textWidth(bounds.width), height: th)
         detail.textColor = Palette.of(self).textSecondary
+        if let link {
+            let ls = link.intrinsicContentSize
+            link.frame = NSRect(x: 0, y: ty + th + 12, width: min(ls.width, bounds.width), height: ls.height)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1311,6 +1322,52 @@ final class SectionIntro: FlippedView {
     }
 
     override func viewDidChangeEffectiveAppearance() { needsLayout = true; needsDisplay = true }
+}
+
+/// A link to a web page in the accent colour, with the external-link icon after it: a click opens
+/// it in the browser. Underlined while the pointer is on it.
+final class LinkLabel: FlippedView {
+    private let text: String
+    private let url: URL
+    private var hovered = false { didSet { needsDisplay = true } }
+    private let font = Metrics.textSm
+
+    init(_ text: String, url: URL) {
+        self.text = text
+        self.url = url
+        super.init(frame: .zero)
+        toolTip = url.absoluteString
+        setAccessibilityRole(.link)
+        setAccessibilityLabel(text)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: Draw.textWidth(text, font: font) + 4 + 14, height: 18) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let color = Palette.of(self).accent
+        let w = Draw.textWidth(text, font: font)
+        var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        if hovered { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        let h = (text as NSString).size(withAttributes: attrs).height
+        (text as NSString).draw(at: NSPoint(x: 0, y: (bounds.height - h) / 2), withAttributes: attrs)
+        Draw.icon("square-arrow-out-up-right", in: NSRect(x: w + 4, y: 0, width: 14, height: bounds.height), size: 12, color: color)
+    }
+
+    override func mouseDown(with event: NSEvent) { NSWorkspace.shared.open(url) }
+    override func accessibilityPerformPress() -> Bool { NSWorkspace.shared.open(url); return true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        // only our own tracking area goes: the tooltip is one too (issue: toolbar tooltips)
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
 }
 
 final class SectionHeader: FlippedView {
