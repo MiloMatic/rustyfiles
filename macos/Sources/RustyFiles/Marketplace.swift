@@ -204,7 +204,7 @@ protocol PackageSource: Sendable {
 /// A folder with one package per subfolder (with package.json) or per .zip.
 struct LocalPackageSource: PackageSource {
     let root: URL
-    var name: String { String(localized: "your own packages") }
+    var name: String { String(localized: "Local packages") }
 
     func list() throws -> [PackageListing] {
         let fm = FileManager.default
