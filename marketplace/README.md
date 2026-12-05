@@ -66,6 +66,56 @@ two shell scripts with one of each contribution, is the place to start.
   Apple's own.)
 - **detailSections**: a card in the details pane, under the selected item's details.
 - **toolbarFilters**: a dropdown before the Filter button in the command bar, one per pane.
+- **panels**: a panel at the bottom of the sidebar (`place: "sidebar"`, above Settings, folded
+  with its title) or a card in the details pane (`place: "details"`, after the sections). Its
+  program describes its controls and rustyfiles draws them (below).
+- **webPanels**: the same places, with an HTML page of the package. Only for packages installed
+  from Local packages (below).
+
+## Panels: controls a package describes, drawn by rustyfiles
+
+A detail section has one dropdown, one checkbox and one button, because rustyfiles draws a fixed
+card. A panel has whatever controls its package wants, without rustyfiles changing: the package's
+program sends a tree of controls (rows, columns, text, sliders, steppers, fields, checkboxes,
+dropdowns, segmented controls, buttons, progress, pictures, lists, key/value rows) as JSON lines,
+and rustyfiles draws it with AppKit, the same controls as the rest of the window. The program
+gets the window's folder and selection and the user's use of the controls, and answers with new
+trees or small updates. The protocol and every control are in the
+[packages guide](https://github.com/MiloMatic/rustyfiles-packages#panels-controls-of-your-own-in-the-sidebar-or-the-details-pane).
+
+Why not web views: a web page in a panel costs a WebKit process of some 40 MB and more per panel,
+and it looks and behaves unlike the rest of the app. Measured with the example below, rustyfiles
+went from about 127 MB to 192 MB with one web panel shown. A native panel costs only its
+program: the Hello panel's shell script waits at 0 % CPU and 2 MB.
+
+rustyfiles holds every panel to limits, so no package can make the window slow however it is
+written (`PackagePanelLimits` in `PackagePanelSession.swift`):
+
+- A panel's program starts when the panel is shown, and is ended 30 seconds after it is hidden
+  (folded, or another file selected), unless a task of it is running. Turning the package off,
+  removing it or quitting ends it at once.
+- Lines are read and written off the main thread. Trees that come quickly are drawn once a frame;
+  controls with the same `id` are kept, so a slider being dragged is never interrupted.
+- The selection is sent at most every 0.1 s, with at most 1000 paths. A `live` slider sends at
+  most 20 events a second.
+- At most 300 controls and 256 KB a line: over that, the panel is stopped and says why.
+- Pictures are thumbnailed off the main thread at 512 pixels at most.
+- A program that crashes takes only its panel down, which shows why and **Start again**.
+
+In code: `PackagePanelSession.swift` (the program and the limits), `PackageView.swift` (drawing a
+tree), `PackagePanels.swift` (the cards, and `PackagePanelHost`, which keeps a place's panels),
+`PackageWebPanel.swift` (web panels). `Sidebar.swift` and `PackageSections.swift` host them.
+
+## Web panels: for the user's own packages
+
+A package may show an HTML page instead (`webPanels`) for a tool someone keeps for themselves.
+`Marketplace.install` refuses a package with web panels from any source but Local packages,
+checked on the downloaded files, and the Marketplace lists such a package from GitHub without an
+Install button. The rustyfiles-packages repository does not take them (its `check.sh` refuses
+them). The page is shown in a `WKWebView` that can read only the package's folder, cannot
+navigate anywhere else and keeps no website data; it is made when the panel is shown and
+released 30 seconds after it is hidden. It gets `window.rustyfiles` with `onContext`, `run`
+(a program of the package, through `PackageActions.run`) and `setHeight`.
 
 ## A filter's choice in a tab
 
@@ -85,4 +135,6 @@ several options, open it again.
   is signed, and a package in Local packages is not checked at all. Anything put in the source folder is trusted as much
   as the user who put it there.
 - Settings of a package's own.
+- Panels are not read by VoiceOver beyond what AppKit's controls give, and a sidebar panel is not
+  told when it is scrolled out of sight (only when folded or hidden).
 - Packages for the Windows app.
