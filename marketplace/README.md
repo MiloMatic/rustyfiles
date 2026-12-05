@@ -6,9 +6,21 @@ and control itself and only runs those programs. This is the same idea as the ad
 (HyperDownload): a separate program, never a plug-in.
 
 No package comes with rustyfiles: the app has the Marketplace, and every package is one the user
-adds. For now they come from a local folder; later a community index could be another source.
-**Settings › Marketplace** lists them and installs, updates, turns on or off and uninstalls them.
-Nothing runs until you install one.
+adds. **Settings › Marketplace** lists the **Installed** packages (on or off, with Update, Turn
+on/off and Uninstall) and the **Available** ones (with Install). Nothing runs until you install
+one. Available packages come from two sources:
+
+- **GitHub**: the community's packages, listed by `index.json` in the rustyfiles-packages
+  repository. Each entry is a package's `package.json`, the URL of its zip (a GitHub release) and
+  the zip's SHA-256, as `addons.json` is for add-ons. The page reads only the list; a zip is
+  downloaded when the user clicks Install or Update, and one whose SHA-256 is not the listed one
+  is not installed.
+- **The packages folder** on the Mac (below), for a package being made or one passed on by hand.
+
+When both offer a package, the newer version is listed. The page reads the sources each time it
+is shown and when the packages folder changes. If GitHub cannot be reached, a card says so and the
+packages folder is still listed. Uninstalling removes a package from the Mac; it is then listed
+as available again.
 
 Community packages, and the guide for making one, are kept apart from rustyfiles in the
 [rustyfiles-packages](https://github.com/MiloMatic/rustyfiles-packages) repository, which Settings › Marketplace links to (its **GitHub**
@@ -18,12 +30,13 @@ button).
 
 ```
 ~/Library/Application Support/rustyfiles/marketplace/
-  source/                         packages on offer: one subfolder (with package.json) or .zip each
+  source/                         the packages folder: one subfolder (with package.json) or .zip each
   installed/<id>/<version>/       an installed package's files
   installed/<id>/state.json       {"version": "0.1.0", "enabled": true}
 ```
 
-`RF_MARKETPLACE_DIR` points rustyfiles at another marketplace folder, for testing.
+For testing, `RF_MARKETPLACE_DIR` points rustyfiles at another marketplace folder, and
+`RF_MARKETPLACE_INDEX` at another index (a URL or a file; `none` leaves GitHub out).
 
 Installing unpacks the package next to the version in use. Then it checks the package and
 switches `state.json`, and only after that are the old versions removed, so a failed update
@@ -32,8 +45,8 @@ is refused is in the [packages guide](https://github.com/MiloMatic/rustyfiles-pa
 
 In code, sources follow the `PackageSource` protocol (`macos/Sources/RustyFiles/Marketplace.swift`):
 `list()` returns what a source offers, and `fetch(_:into:)` puts one package's files in a folder.
-`LocalPackageSource`, the local folder, is the only kind so far. A remote index would be another
-source, and nothing else would need to change.
+`RemotePackageSource` reads the GitHub index and downloads a zip; `LocalPackageSource` reads the
+packages folder. Each listing keeps the source it came from, which installs it.
 
 ## Making a package
 
@@ -66,8 +79,8 @@ several options, open it again.
 
 ## Not done yet
 
-- A remote index (only `LocalPackageSource` exists).
-- Signatures or checksums for local packages. Anything put in the source folder is trusted as much
+- Signatures: a GitHub package's zip is checked against the SHA-256 in the index, but neither
+  is signed, and a package in the packages folder is not checked at all. Anything put in the source folder is trusted as much
   as the user who put it there.
 - Settings of a package's own.
 - Packages for the Windows app.
