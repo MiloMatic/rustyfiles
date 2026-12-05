@@ -81,7 +81,12 @@ enum MarketplacePage {
                 (String(localized: "Look again"), { listed = nil; problem = nil; read() }),
                 (String(localized: "Open folder"), {
                     try? FileManager.default.createDirectory(at: Marketplace.sourceDir, withIntermediateDirectories: true)
-                    NSWorkspace.shared.open(Marketplace.sourceDir)
+                    // in rustyfiles itself, as a tab beside Settings (Finder only if no window is found)
+                    if let front = AppDelegate.shared.frontController {
+                        front.openTab(Marketplace.sourceDir, activate: true)
+                    } else {
+                        NSWorkspace.shared.open(Marketplace.sourceDir)
+                    }
                 }),
             ])]
         if let problem { rows.append(.card(title: problem, detail: nil, icon: "triangle-alert", control: .none)) }
