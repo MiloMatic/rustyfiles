@@ -259,6 +259,10 @@ enum Marketplace {
     /// community index would be another source).
     static var sources: [PackageSource] { [LocalPackageSource(root: sourceDir)] }
 
+    /// Where the community's packages and the guide for making them are; Settings › Marketplace
+    /// links to it (until a community index is a source of its own).
+    static let packagesURL = URL(string: "https://github.com/MiloMatic/rustyfiles-packages")!
+
     static var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
 
     /// Every package the sources offer, the newest version of each id. Blocks.
