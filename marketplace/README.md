@@ -10,9 +10,9 @@ adds. For now they come from a local folder; later a community index could be an
 **Settings › Marketplace** lists them and installs, updates, turns on or off and uninstalls them.
 Nothing runs until you install one.
 
-Packages to try it with (a video encoder, an image converter, a 3D mesh repair, an extension
-filter and Finder's picture Quick Actions) are kept apart from rustyfiles, in the
-`rustyfiles-packages` repository, the way a community marketplace would offer them.
+Community packages, and the guide for making one, are kept apart from rustyfiles in the
+[rustyfiles-packages](https://github.com/MiloMatic/rustyfiles-packages) repository, which Settings › Marketplace links to (its **GitHub**
+button).
 
 ## Where things are
 
@@ -28,7 +28,7 @@ filter and Finder's picture Quick Actions) are kept apart from rustyfiles, in th
 Installing unpacks the package next to the version in use. Then it checks the package and
 switches `state.json`, and only after that are the old versions removed, so a failed update
 leaves the old version working. An update keeps the package on or off as it was. When an install
-is refused is in [DEVELOPING.md](DEVELOPING.md#installing-updating-and-removing).
+is refused is in the [packages guide](https://github.com/MiloMatic/rustyfiles-packages#installing-updating-and-removing).
 
 In code, sources follow the `PackageSource` protocol (`macos/Sources/RustyFiles/Marketplace.swift`):
 `list()` returns what a source offers, and `fetch(_:into:)` puts one package's files in a folder.
@@ -38,7 +38,8 @@ source, and nothing else would need to change.
 ## Making a package
 
 How to write a package, what it can and cannot do, `package.json` and the protocols its programs
-speak are in [DEVELOPING.md](DEVELOPING.md).
+speak are in the [rustyfiles-packages](https://github.com/MiloMatic/rustyfiles-packages#making-a-package) README. Its `hello-world` package,
+two shell scripts with one of each contribution, is the place to start.
 
 ## Where packages show up in rustyfiles
 
