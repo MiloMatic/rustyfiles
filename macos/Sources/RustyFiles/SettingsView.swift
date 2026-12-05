@@ -1050,7 +1050,7 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
         defer { reportFerryPage() }
         page = p
         nav.selected = p
-        if p == .marketplace { PackageUpdates.markSeen() }
+        if p == .marketplace { PackageUpdates.markSeen(); MarketplacePage.shown() }
         search.stringValue = ""
         query = ""
         rebuild()

@@ -122,8 +122,9 @@ enum Addons {
         try? FileManager.default.removeItem(at: root.appendingPathComponent(id, isDirectory: true))
     }
 
-    /// A URL's body, with progress for a big one. Blocks.
-    private static func fetch(_ url: URL, progress: (@Sendable (UInt64, UInt64) -> Void)? = nil, expected: UInt64 = 0) throws -> Data {
+    /// A URL's body, with progress for a big one. Blocks. (Marketplace packages are downloaded
+    /// with it too.)
+    static func fetch(_ url: URL, progress: (@Sendable (UInt64, UInt64) -> Void)? = nil, expected: UInt64 = 0) throws -> Data {
         if url.isFileURL { return try Data(contentsOf: url) }
         let done = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var result: Result<Data, Error> = .failure(URLError(.unknown))
