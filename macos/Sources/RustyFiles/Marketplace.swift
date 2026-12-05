@@ -3,6 +3,41 @@ import AppKit
 extension Notification.Name {
     /// A package was installed, removed, updated, turned on or off.
     static let rfMarketplaceChanged = Notification.Name("rustyfiles.marketplaceChanged")
+    /// PackageUpdates.count changed.
+    static let rfPackageUpdatesChanged = Notification.Name("rustyfiles.packageUpdatesChanged")
+}
+
+/// How many installed packages a source offers a newer version of: Settings shows it beside
+/// Marketplace ("Marketplace (1)"). Read off the main thread when Settings opens, and again
+/// whenever the Marketplace page reads its sources or changes a package.
+@MainActor
+enum PackageUpdates {
+    private(set) static var count = 0
+    private static var checking = false
+
+    static func check() {
+        guard !checking else { return }
+        checking = true
+        Task.detached(priority: .utility) {
+            let n = count(offered: (try? Marketplace.list()) ?? [], installed: Marketplace.installed())
+            await MainActor.run {
+                checking = false
+                set(n)
+            }
+        }
+    }
+
+    nonisolated static func count(offered: [PackageListing], installed: [InstalledPackage]) -> Int {
+        installed.filter { have in
+            offered.contains { $0.manifest.id == have.manifest.id && Addons.newer($0.manifest.version, than: have.manifest.version) }
+        }.count
+    }
+
+    static func set(_ n: Int) {
+        guard n != count else { return }
+        count = n
+        NotificationCenter.default.post(name: .rfPackageUpdatesChanged, object: nil)
+    }
 }
 
 /// Marketplace packages (marketplace/README.md): like add-ons, never code loaded into

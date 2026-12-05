@@ -999,6 +999,10 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
         [nav, scroll].forEach(addSubview)
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged(_:)), name: .rfSettingsChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(ferryChanged), name: .rfFerryChanged, object: nil)
+        NotificationCenter.default.addObserver(forName: .rfPackageUpdatesChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.nav.needsDisplay = true }
+        }
+        PackageUpdates.check()
         rebuild()
     }
 
@@ -1313,8 +1317,13 @@ final class SettingsNavView: HoverView {
             } else if !isSelected && hot == i {
                 Draw.roundedRect(r, radius: Metrics.radiusSmall, fill: p.hover)
             }
-            Draw.icon(page.icon, in: NSRect(x: r.minX + 12, y: r.minY, width: 16, height: r.height), size: 16, color: isSelected ? p.accent : p.textSecondary)
-            Draw.text(page.title, in: NSRect(x: r.minX + 12 + 16 + 12, y: r.minY, width: r.width - 52, height: r.height), font: isSelected ? Metrics.textSmMedium : Metrics.textSm, color: p.text)
+            // Marketplace with updates waiting: in the accent colour, with how many ("Marketplace (1)")
+            let updates = page == .marketplace ? PackageUpdates.count : 0
+            let title = updates > 0 ? "\(page.title) (\(updates))" : page.title
+            Draw.icon(page.icon, in: NSRect(x: r.minX + 12, y: r.minY, width: 16, height: r.height), size: 16,
+                      color: isSelected || updates > 0 ? p.accent : p.textSecondary)
+            Draw.text(title, in: NSRect(x: r.minX + 12 + 16 + 12, y: r.minY, width: r.width - 52, height: r.height),
+                      font: isSelected || updates > 0 ? Metrics.textSmMedium : Metrics.textSm, color: updates > 0 ? p.accent : p.text)
             if page.isExperimental {
                 // the "Experimental" pill: px 6, 1 px border, 10 pt secondary
                 let label = String(localized: "Experimental")
