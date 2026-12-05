@@ -216,6 +216,7 @@ enum Icons {
         "chevron-up": "chevron.up",
         "circle-alert": "exclamationmark.circle",
         "circle-plus": "plus.circle",
+        "circle-question-mark": "questionmark.circle",
         "clipboard-copy": "doc.on.clipboard",
         "clipboard-paste": "doc.on.clipboard",
         "copy": "doc.on.doc",
