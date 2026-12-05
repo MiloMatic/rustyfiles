@@ -8,12 +8,16 @@ import AppKit
 ///
 /// The choice made in a section is kept (UserDefaults, per package and section), so the next
 /// files get the same one.
+///
+/// A section with a `report` program also says what the package finds in the files: the program
+/// runs when the card is shown and its JSON lines (marketplace/README.md) become a status line,
+/// headings and rows in the card, and may turn the button off when there is nothing to do.
 @MainActor
 final class PackageSectionsView: FlippedView {
     /// The selected files' names a run made, to select them once the folder is listed again.
     var onDone: (([String]) -> Void)?
 
-    private struct Shown {
+    @MainActor private final class Shown {
         let package: InstalledPackage
         let section: PackageManifest.DetailSection
         let card: FlippedView
@@ -23,6 +27,22 @@ final class PackageSectionsView: FlippedView {
         let popup: NSPopUpButton?
         let detail: NSTextField
         let button: NSButton
+        /// The report's status line and the views of its headings, rows and texts.
+        let status = NSTextField(wrappingLabelWithString: "")
+        var reportViews: [ReportView] = []
+        var reportProcess: Process?
+
+        init(package: InstalledPackage, section: PackageManifest.DetailSection, card: FlippedView, title: NSTextField, icon: NSImageView,
+             subtitle: NSTextField?, popup: NSPopUpButton?, detail: NSTextField, button: NSButton) {
+            self.package = package; self.section = section; self.card = card; self.title = title; self.icon = icon
+            self.subtitle = subtitle; self.popup = popup; self.detail = detail; self.button = button
+        }
+    }
+
+    private enum ReportView {
+        case heading(NSTextField)
+        case row(NSTextField, NSTextField)
+        case text(NSTextField)
     }
 
     private var shown: [Shown] = []
@@ -56,7 +76,7 @@ final class PackageSectionsView: FlippedView {
         guard key != madeFor else { return }
         madeFor = key
         self.urls = urls
-        shown.forEach { $0.card.removeFromSuperview() }
+        shown.forEach { $0.card.removeFromSuperview(); $0.reportProcess?.terminate() }
         shown = []
         let types = PackageActions.contentTypes(urls)
         for p in packages {
@@ -66,7 +86,7 @@ final class PackageSectionsView: FlippedView {
         }
         isHidden = shown.isEmpty
         restyle()
-        superview?.needsLayout = true
+        relayout()
     }
 
     private func make(_ p: InstalledPackage, _ s: PackageManifest.DetailSection, count: Int) -> Shown {
@@ -120,6 +140,13 @@ final class PackageSectionsView: FlippedView {
         addSubview(card)
         let shown = Shown(package: p, section: s, card: card, title: title, icon: icon, subtitle: subtitle, popup: popup, detail: detail, button: button)
         showDetail(shown)
+        if s.report != nil {
+            shown.status.font = Metrics.textXsSemibold
+            card.addSubview(shown.status)
+            startReport(shown)
+        } else {
+            shown.status.isHidden = true
+        }
         return shown
     }
 
@@ -144,7 +171,134 @@ final class PackageSectionsView: FlippedView {
             UserDefaults.standard.set(id, forKey: Self.choiceKey(s.package, s.section))
         }
         showDetail(s)
-        superview?.needsLayout = true
+        relayout()
+    }
+
+    // MARK: report
+
+    /// What a report said, kept per file (path, size, date) and package version, so selecting
+    /// the file again shows it at once instead of checking it again.
+    private static var reports: [String: [[String: Any]]] = [:]
+
+    private func reportKey(_ s: Shown) -> String {
+        let files = urls.map { u -> String in
+            let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            return "\(u.path)|\(v?.fileSize ?? 0)|\(v?.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+        }
+        return ([s.package.manifest.id, s.package.manifest.version, s.section.id] + files).joined(separator: "\n")
+    }
+
+    /// Runs the section's report program on the files (off the main thread; a large mesh takes a
+    /// while) and fills the card with its lines. Ended when the card goes away.
+    private func startReport(_ s: Shown) {
+        guard let report = s.section.report, !urls.isEmpty else { return }
+        let key = reportKey(s)
+        if let lines = Self.reports[key] { showReport(s, lines); return }
+        s.status.stringValue = String(localized: "Checking…")
+        s.button.isEnabled = false
+        let process = Process()
+        process.executableURL = s.package.program(report.program)
+        process.arguments = PackageActions.arguments(report.args, urls: urls, folder: folder)
+        process.currentDirectoryURL = folder ?? urls[0].deletingLastPathComponent()
+        var env = ProcessInfo.processInfo.environment
+        env["RF_PACKAGE_DIR"] = s.package.dir.path
+        process.environment = env
+        let out = Pipe(), err = Pipe()
+        process.standardOutput = out
+        process.standardError = err
+        process.standardInput = FileHandle.nullDevice
+        let collected = ReportOutput()
+        out.fileHandleForReading.readabilityHandler = { collected.add($0.availableData, error: false) }
+        err.fileHandleForReading.readabilityHandler = { collected.add($0.availableData, error: true) }
+        process.terminationHandler = { [weak self, weak s] p in
+            out.fileHandleForReading.readabilityHandler = nil
+            err.fileHandleForReading.readabilityHandler = nil
+            collected.add(out.fileHandleForReading.readDataToEndOfFile(), error: false)
+            collected.add(err.fileHandleForReading.readDataToEndOfFile(), error: true)
+            let ok = p.terminationStatus == 0, stopped = p.terminationReason == .uncaughtSignal
+            let lines = collected.lines, error = collected.errorText
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, let s, s.reportProcess === p, !stopped else { return }
+                    s.reportProcess = nil
+                    if ok {
+                        Self.reports[key] = lines
+                        self.showReport(s, lines)
+                    } else {
+                        // the button stays on: the run may still work, and says why if not
+                        self.showReport(s, [["type": "status", "tone": "error",
+                                             "text": error.isEmpty ? String(localized: "Could not be checked.") : error]])
+                    }
+                }
+            }
+        }
+        s.reportProcess = process
+        do {
+            try process.run()
+        } catch {
+            s.reportProcess = nil
+            showReport(s, [["type": "status", "tone": "error", "text": error.localizedDescription]])
+        }
+        relayout()
+    }
+
+    private func showReport(_ s: Shown, _ lines: [[String: Any]]) {
+        let p = Palette.of(self)
+        s.reportViews.forEach { v in
+            switch v {
+            case .heading(let l), .text(let l): l.removeFromSuperview()
+            case .row(let a, let b): a.removeFromSuperview(); b.removeFromSuperview()
+            }
+        }
+        s.reportViews = []
+        s.status.stringValue = ""
+        s.button.isEnabled = true
+        func tone(_ m: [String: Any]) -> NSColor? {
+            switch m["tone"] as? String {
+            case "ok": return .systemGreen
+            case "warning": return .systemOrange
+            case "error": return .systemRed
+            default: return nil
+            }
+        }
+        for m in lines {
+            let text = m["text"] as? String ?? ""
+            switch m["type"] as? String {
+            case "status":
+                s.status.stringValue = text
+                s.status.textColor = tone(m) ?? p.text
+            case "heading":
+                let l = NSTextField(labelWithString: text.uppercased())
+                l.font = Metrics.textXsSemibold
+                l.textColor = p.textSecondary
+                s.card.addSubview(l)
+                s.reportViews.append(.heading(l))
+            case "row":
+                let a = NSTextField(labelWithString: m["label"] as? String ?? "")
+                a.font = Metrics.textXs
+                a.textColor = p.textSecondary
+                a.lineBreakMode = .byTruncatingTail
+                let b = NSTextField(labelWithString: m["value"] as? String ?? "")
+                b.font = Metrics.textXs
+                b.textColor = tone(m) ?? p.text
+                b.alignment = .right
+                if let d = m["detail"] as? String { a.toolTip = d; b.toolTip = d }
+                s.card.addSubview(a)
+                s.card.addSubview(b)
+                s.reportViews.append(.row(a, b))
+            case "text":
+                let l = NSTextField(wrappingLabelWithString: text)
+                l.font = Metrics.textXs
+                l.textColor = p.textSecondary
+                s.card.addSubview(l)
+                s.reportViews.append(.text(l))
+            case "button":
+                if let on = m["enabled"] as? Bool { s.button.isEnabled = on }
+            default: break
+            }
+        }
+        s.status.isHidden = s.status.stringValue.isEmpty
+        relayout()
     }
 
     @objc private func run(_ sender: NSButton) {
@@ -153,6 +307,13 @@ final class PackageSectionsView: FlippedView {
         let name = c.map { "\(s.section.title) · \($0.title)" } ?? s.section.title
         PackageActions.run(s.package, program: s.section.program, args: s.section.args, name: name, choice: c?.id ?? "",
                            urls: urls, folder: folder) { [weak self] made in self?.onDone?(made) }
+    }
+
+    /// The preview pane lays the cards out (layoutCards) in its own layout, above the scroll
+    /// view this sits in, so the change of size has to reach it: every view up to the window.
+    private func relayout() {
+        var v = superview
+        while let s = v { s.needsLayout = true; v = s.superview }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -195,6 +356,31 @@ final class PackageSectionsView: FlippedView {
                 s.detail.frame = NSRect(x: 12, y: cy, width: inner, height: h)
                 cy += h + 8
             }
+            if !s.status.isHidden {
+                s.status.preferredMaxLayoutWidth = inner
+                let h = s.status.sizeThatFits(NSSize(width: inner, height: 400)).height
+                s.status.frame = NSRect(x: 12, y: cy, width: inner, height: h)
+                cy += h + 6
+            }
+            for v in s.reportViews {
+                switch v {
+                case .heading(let l):
+                    cy += 4
+                    l.frame = NSRect(x: 12, y: cy, width: inner, height: 16)
+                    cy += 18
+                case .row(let a, let b):
+                    let vw = min(b.intrinsicContentSize.width, inner / 2)
+                    a.frame = NSRect(x: 12, y: cy, width: inner - vw - 8, height: 16)
+                    b.frame = NSRect(x: 12 + inner - vw, y: cy, width: vw, height: 16)
+                    cy += 18
+                case .text(let l):
+                    l.preferredMaxLayoutWidth = inner
+                    let h = l.sizeThatFits(NSSize(width: inner, height: 400)).height
+                    l.frame = NSRect(x: 12, y: cy, width: inner, height: h)
+                    cy += h + 4
+                }
+            }
+            if !s.reportViews.isEmpty { cy += 6 }
             let bh = s.button.intrinsicContentSize.height
             let bw = max(s.button.intrinsicContentSize.width, 96)
             s.button.frame = NSRect(x: 12 + inner - bw + 6, y: cy, width: bw, height: bh)
@@ -203,5 +389,28 @@ final class PackageSectionsView: FlippedView {
             y += cy + 12
         }
         return max(y - 12, 0)
+    }
+}
+
+/// A report program's output, gathered from its pipes' threads.
+private final class ReportOutput: @unchecked Sendable {
+    private let lock = NSLock()
+    private var out = Data()
+    private var err = Data()
+
+    func add(_ data: Data, error: Bool) {
+        lock.lock(); if error { err.append(data) } else { out.append(data) }; lock.unlock()
+    }
+
+    /// Its JSON lines; anything else it printed is left out.
+    var lines: [[String: Any]] {
+        lock.lock(); defer { lock.unlock() }
+        return out.split(separator: 0x0A).compactMap { try? JSONSerialization.jsonObject(with: Data($0)) as? [String: Any] }
+    }
+
+    var errorText: String {
+        lock.lock(); defer { lock.unlock() }
+        let text = String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.split(separator: "\n").suffix(3).joined(separator: "\n")
     }
 }

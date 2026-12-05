@@ -58,6 +58,20 @@ enum PackageActions {
         }
     }
 
+    /// `template` with "{paths}" (the files), "{folder}" and "{choice}" put in.
+    static func arguments(_ template: [String]?, urls: [URL], folder: URL?, choice: String = "") -> [String] {
+        var args: [String] = []
+        for a in template ?? ["{paths}"] {
+            switch a {
+            case "{paths}": args += urls.map(\.path)
+            case "{folder}": args.append((folder ?? urls[0].deletingLastPathComponent()).path)
+            case "{choice}": args.append(choice)
+            default: args.append(a)
+            }
+        }
+        return args
+    }
+
     /// Runs the action's program on `urls`; `done` gets the names of the files it made.
     static func run(_ o: Offer, urls: [URL], folder: URL?, done: @escaping ([String]) -> Void) {
         let name = o.action.submenu.map { "\($0) › \(o.action.title)" } ?? o.action.title
@@ -69,15 +83,7 @@ enum PackageActions {
     /// section's chosen option).
     static func run(_ package: InstalledPackage, program: String, args template: [String]?, name: String, choice: String = "",
                     urls: [URL], folder: URL?, done: @escaping ([String]) -> Void) {
-        var args: [String] = []
-        for a in template ?? ["{paths}"] {
-            switch a {
-            case "{paths}": args += urls.map(\.path)
-            case "{folder}": args.append((folder ?? urls[0].deletingLastPathComponent()).path)
-            case "{choice}": args.append(choice)
-            default: args.append(a)
-            }
-        }
+        let args = arguments(template, urls: urls, folder: folder, choice: choice)
         let process = Process()
         process.executableURL = package.program(program)
         process.arguments = args
