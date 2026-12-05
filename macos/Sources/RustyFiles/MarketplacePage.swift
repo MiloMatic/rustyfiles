@@ -4,14 +4,15 @@ import AppKit
 /// Install, Update, Turn on/off and Uninstall (as other apps' extension managers).
 @MainActor
 enum MarketplacePage {
-    /// The listings as last read: when the page is shown, and when the packages folder changes.
+    /// The listings as last read: when the page is shown, and when the folder for the user's own
+    /// packages changes.
     private static var listed: [PackageListing]?
     private static var reading = false
     private static var busy: String?
     /// What went wrong: an install or a change (`problem`), or a source that could not be read.
     private static var problem: String?
     private static var sourceProblems: [(title: String, detail: String)] = []
-    /// Watches the user's packages folder, so a package put there shows up without a button.
+    /// Watches the folder for the user's own packages, so a package put there shows up without a button.
     private static var watcher: DispatchSourceFileSystemObject?
 
     private static func changed() {
@@ -21,7 +22,7 @@ enum MarketplacePage {
     }
 
     /// The page is shown: what the sources offer is read again (GitHub's list may have changed
-    /// since), and the packages folder is watched while the app runs.
+    /// since), and the folder for the user's own packages is watched while the app runs.
     static func shown() {
         read()
         watch()
@@ -60,7 +61,7 @@ enum MarketplacePage {
         changed()
         let card = StatusCenter.shared.add(title: String(localized: "Installing \(name)"), folder: nil, cancel: nil)
         Task.detached(priority: .userInitiated) {
-            // from the source that offered it: downloaded from GitHub, or from the packages folder
+            // from the source that offered it: downloaded from GitHub, or from the user's own folder
             let result = Result { try Marketplace.install(listing) }
             await MainActor.run {
                 busy = nil
@@ -99,9 +100,11 @@ enum MarketplacePage {
             title: String(localized: "Packages made by the community"),
             detail: String(localized: "Packages add right-click actions, cards in the details pane and filters to rustyfiles. They are made by the community and other developers, not by rustyfiles.")
                 + "\n\n" + String(localized: "A package runs programs of its own, never code inside rustyfiles, and can do anything you can, so install only packages you trust.")
-                + "\n\n" + String(localized: "To try a package of your own, put its folder or .zip in the packages folder."),
+                // GitHub's packages are installed with Install and never land in the folder for
+                // the user's own packages, so the text says what that folder is for
+                + "\n\n" + String(localized: "Packages from GitHub are installed with Install below; there is nothing to download yourself. To add a package of your own, or one you got from someone, put its folder or .zip in the folder for your own packages: it then shows up under Available."),
             buttons: [
-                (String(localized: "Open packages folder"), {
+                (String(localized: "Open folder for your own packages"), {
                     try? FileManager.default.createDirectory(at: Marketplace.sourceDir, withIntermediateDirectories: true)
                     // in rustyfiles itself, as a tab beside Settings (Finder only if no window is found)
                     if let front = AppDelegate.shared.frontController {

@@ -15,11 +15,13 @@ one. Available packages come from two sources:
   the zip's SHA-256, as `addons.json` is for add-ons. The page reads only the list; a zip is
   downloaded when the user clicks Install or Update, and one whose SHA-256 is not the listed one
   is not installed.
-- **The packages folder** on the Mac (below), for a package being made or one passed on by hand.
+- **The folder for your own packages** on the Mac (`source/`, below), for a package being made or
+  one passed on by hand. Packages from GitHub are never put there: they are installed straight
+  into `installed/`.
 
 When both offer a package, the newer version is listed. The page reads the sources each time it
-is shown and when the packages folder changes. If GitHub cannot be reached, a card says so and the
-packages folder is still listed. Uninstalling removes a package from the Mac; it is then listed
+is shown and when that folder changes. If GitHub cannot be reached, a card says so and the
+user's own packages are still listed. Uninstalling removes a package from the Mac; it is then listed
 as available again.
 
 Community packages, and the guide for making one, are kept apart from rustyfiles in the
@@ -30,7 +32,7 @@ button).
 
 ```
 ~/Library/Application Support/rustyfiles/marketplace/
-  source/                         the packages folder: one subfolder (with package.json) or .zip each
+  source/                         the folder for your own packages: one subfolder (with package.json) or .zip each
   installed/<id>/<version>/       an installed package's files
   installed/<id>/state.json       {"version": "0.1.0", "enabled": true}
 ```
@@ -46,7 +48,7 @@ is refused is in the [packages guide](https://github.com/MiloMatic/rustyfiles-pa
 In code, sources follow the `PackageSource` protocol (`macos/Sources/RustyFiles/Marketplace.swift`):
 `list()` returns what a source offers, and `fetch(_:into:)` puts one package's files in a folder.
 `RemotePackageSource` reads the GitHub index and downloads a zip; `LocalPackageSource` reads the
-packages folder. Each listing keeps the source it came from, which installs it.
+folder for your own packages. Each listing keeps the source it came from, which installs it.
 
 ## Making a package
 
@@ -80,7 +82,7 @@ several options, open it again.
 ## Not done yet
 
 - Signatures: a GitHub package's zip is checked against the SHA-256 in the index, but neither
-  is signed, and a package in the packages folder is not checked at all. Anything put in the source folder is trusted as much
+  is signed, and a package in the folder for your own packages is not checked at all. Anything put in the source folder is trusted as much
   as the user who put it there.
 - Settings of a package's own.
 - Packages for the Windows app.
