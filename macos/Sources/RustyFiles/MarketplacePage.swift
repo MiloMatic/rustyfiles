@@ -94,27 +94,30 @@ enum MarketplacePage {
 
     static func rows() -> [SettingsRow] {
         if listed == nil && !reading { shown() }
-        // what the Marketplace is, in general: a heading with the one button for the whole page,
-        // short paragraphs under it, and a link to where packages are made and explained
+        // what the Marketplace is, in general: a panel with the one button for the whole page,
+        // what packages add, what to know before installing one, and a link to where packages
+        // are made and explained
         var rows: [SettingsRow] = [.intro(
+            icon: "store",
             title: String(localized: "Packages made by the community"),
-            detail: String(localized: "Packages add right-click actions, cards in the details pane and filters to rustyfiles. They are made by the community and other developers, not by rustyfiles.")
-                + "\n\n" + String(localized: "A package runs programs of its own, never code inside rustyfiles, and can do anything you can, so install only packages you trust.")
-                // GitHub's packages are installed with Install and never land in the folder for
-                // the user's own packages, so the text says what that folder is for
-                + "\n\n" + String(localized: "Packages from GitHub are installed with Install below; there is nothing to download yourself. To add a package of your own, or one you got from someone, put its folder or .zip in the folder for your own packages: it then shows up under Available."),
-            buttons: [
-                (String(localized: "Open folder for your own packages"), {
-                    try? FileManager.default.createDirectory(at: Marketplace.sourceDir, withIntermediateDirectories: true)
-                    // in rustyfiles itself, as a tab beside Settings (Finder only if no window is found)
-                    if let front = AppDelegate.shared.frontController {
-                        front.openTab(Marketplace.sourceDir, activate: true)
-                    } else {
-                        NSWorkspace.shared.open(Marketplace.sourceDir)
-                    }
-                }),
+            lead: String(localized: "Packages add right-click actions, cards in the details pane and filters to rustyfiles. They are made by the community and other developers, not by rustyfiles."),
+            points: [
+                ("shield-check", String(localized: "A package runs programs of its own, never code inside rustyfiles, and can do anything you can. Install only packages you trust.")),
+                // GitHub's packages are installed with Install and never land in Local packages,
+                // so the text says what that folder is for
+                ("download", String(localized: "Packages from GitHub are installed with Install below: there is nothing to download yourself.")),
+                ("folder", String(localized: "A package of your own, or one you got from someone: put its folder or .zip in Local packages and it shows up under Available.")),
             ],
-            link: (String(localized: "Read more about the Marketplace in the GitHub repository"), Marketplace.packagesURL))]
+            button: (String(localized: "Local packages"), "folder-open", {
+                try? FileManager.default.createDirectory(at: Marketplace.sourceDir, withIntermediateDirectories: true)
+                // in rustyfiles itself, as a tab beside Settings (Finder only if no window is found)
+                if let front = AppDelegate.shared.frontController {
+                    front.openTab(Marketplace.sourceDir, activate: true)
+                } else {
+                    NSWorkspace.shared.open(Marketplace.sourceDir)
+                }
+            }),
+            link: (String(localized: "Read more about the Marketplace on GitHub"), Marketplace.packagesURL))]
         if let problem { rows.append(.card(title: problem, detail: nil, icon: "triangle-alert", control: .none)) }
         for p in sourceProblems { rows.append(.card(title: p.title, detail: p.detail, icon: "triangle-alert", control: .none)) }
         if let busy { rows.append(.card(title: busy, detail: nil, icon: "download", control: .none)) }

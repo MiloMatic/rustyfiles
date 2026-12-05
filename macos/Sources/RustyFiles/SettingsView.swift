@@ -52,10 +52,10 @@ enum SettingsPage: CaseIterable {
 @MainActor
 enum SettingsRow {
     case section(String)
-    /// A short muted text with buttons at its right, for what a whole page is about
-    /// (Marketplace), under a heading when `title` is not empty: not a card, so it is not taken
-    /// for one of the items.
-    case intro(title: String, detail: String, buttons: [(String, () -> Void)], link: (String, URL)? = nil)
+    /// A panel at the top of a page that says what the whole page is about (Marketplace): an
+    /// icon, a heading with the page's one button, a lead line, short points with an icon each,
+    /// and a link. Not a card, so it is not taken for one of the items.
+    case intro(icon: String, title: String, lead: String, points: [(icon: String, text: String)], button: (title: String, icon: String?, action: () -> Void), link: (String, URL)? = nil)
     case card(title: String, detail: String?, icon: String?, control: SettingsControl)
     /// A card with a list under it (startup pages, folder aliases, rules…): each entry with a
     /// Remove button, the card's own buttons at its right.
@@ -66,7 +66,8 @@ enum SettingsRow {
     var searchText: String {
         switch self {
         case .section: ""
-        case .intro(let title, let detail, _, let link): (title + " " + detail + " " + (link?.0 ?? "")).lowercased()
+        case .intro(_, let title, let lead, let points, let button, let link):
+            ([title, lead, button.title, link?.0 ?? ""] + points.map(\.text)).joined(separator: " ").lowercased()
         case .card(let title, let detail, _, _): (title + " " + (detail ?? "")).lowercased()
         case .list(let title, let detail, _, _, _, _, _): (title + " " + (detail ?? "")).lowercased()
         case .table(let title, let detail, _, _, _, _, _): (title + " " + (detail ?? "")).lowercased()
@@ -706,6 +707,8 @@ final class LiquidSlider: HoverView {
 final class PlainButton: HoverView {
     var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
     var action: (() -> Void)?
+    /// An icon before the title, for a button that stands alone (the Marketplace's Local packages).
+    var icon: String? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
     private var pressed = false { didSet { needsDisplay = true } }
 
     init(_ title: String, action: (() -> Void)?) {
@@ -718,7 +721,9 @@ final class PlainButton: HoverView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var mouseDownCanMoveWindow: Bool { false }
-    override var intrinsicContentSize: NSSize { NSSize(width: Draw.textWidth(title, font: Metrics.textSm) + 32, height: 32) }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: Draw.textWidth(title, font: Metrics.textSm) + 32 + (icon == nil ? 0 : 22), height: 32)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let p = Palette.of(self)
@@ -730,7 +735,12 @@ final class PlainButton: HoverView {
         p.border.setStroke()
         path.stroke()
         alphaValue = pressed ? 0.8 : 1
-        Draw.text(title, in: bounds, font: Metrics.textSm, color: p.text, align: .center)
+        if let icon {
+            Draw.icon(icon, in: NSRect(x: 14, y: 0, width: 16, height: bounds.height), size: 16, color: p.text)
+            Draw.text(title, in: NSRect(x: 36, y: 0, width: bounds.width - 50, height: bounds.height), font: Metrics.textSm, color: p.text)
+        } else {
+            Draw.text(title, in: bounds, font: Metrics.textSm, color: p.text, align: .center)
+        }
     }
 
     override func mouseDown(with event: NSEvent) { pressed = true }
@@ -1130,8 +1140,10 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
             let v: NSView
             switch row {
             case .section(let title): v = SectionHeader(title)
-            case .intro(let title, let detail, let buttons, let link):
-                v = SectionIntro(title: title, detail: detail, control: ControlRow(buttons.map { PlainButton($0.0, action: $0.1) }),
+            case .intro(let icon, let title, let lead, let points, let button, let link):
+                let b = PlainButton(button.title, action: button.action)
+                b.icon = button.icon
+                v = SectionIntro(icon: icon, title: title, lead: lead, points: points, button: b,
                                  link: link.map { LinkLabel($0.0, url: $0.1) })
             case .card(let title, let detail, let icon, let control):
                 let card = SettingsCardView(title: title, detail: detail, icon: icon, control: make(control))
@@ -1259,66 +1271,134 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
 }
 
 /// A section header (`pt_5 pb_1`, `text_sm` semibold).
-/// SettingsRow.intro: the heading as SectionHeader draws it, the buttons beside it, and the
-/// text under both in the secondary colour; without a heading the text has the buttons beside it.
+/// SettingsRow.intro: a panel at the top of a page that says what the whole page is about
+/// (Marketplace). It stands apart from the cards under it, so it is not taken for one of the items:
+/// an accent-tinted panel with the page's icon in a tile, a large heading with the page's one
+/// button at its right, a lead line in the main text colour, then short points with an icon each
+/// in the secondary colour, and the link at the bottom.
 @MainActor
 final class SectionIntro: FlippedView {
+    let icon: String
     let title: String
-    private let detail = NSTextField(wrappingLabelWithString: "")
-    private let control: ControlRow
+    private let lead = SectionIntro.label(Metrics.textSm)
+    private let points: [(icon: String, label: NSTextField)]
+    private let button: PlainButton
     private let link: LinkLabel?
 
-    init(title: String, detail text: String, control: ControlRow, link: LinkLabel? = nil) {
+    private static let pad: CGFloat = 24
+    private static let tile: CGFloat = 48
+    private static let titleFont = NSFont.systemFont(ofSize: 18, weight: .semibold)
+
+    private static func label(_ font: NSFont) -> NSTextField {
+        let l = NSTextField(wrappingLabelWithString: "")
+        l.font = font
+        l.isSelectable = false
+        return l
+    }
+
+    init(icon: String, title: String, lead text: String, points: [(icon: String, text: String)], button: PlainButton, link: LinkLabel?) {
+        self.icon = icon
         self.title = title
-        self.control = control
+        self.points = points.map { p in
+            let l = SectionIntro.label(Metrics.textSm)
+            l.stringValue = p.text
+            return (p.icon, l)
+        }
+        self.button = button
         self.link = link
         super.init(frame: .zero)
-        detail.stringValue = text
-        detail.font = Metrics.textSm
-        detail.isSelectable = false
-        [detail, control].forEach(addSubview)
+        lead.stringValue = text
+        addSubview(lead)
+        self.points.forEach { addSubview($0.label) }
+        addSubview(button)
         if let link { addSubview(link) }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// With a heading: its line is 20 high from y 20, as in SectionHeader, the buttons centred on
-    /// it and the text under both (the whole width, so it is not squeezed by the buttons), then
-    /// the link. Without one: the text from y 8, the buttons at its right.
-    private var textTop: CGFloat { title.isEmpty ? 8 : 20 + 20 + 12 }
-    private func textWidth(_ width: CGFloat) -> CGFloat {
-        title.isEmpty ? width - control.intrinsicContentSize.width - 24 : width
+    // The texts start right of the tile; the heading's line is as high as the tile's top half,
+    // the button centred on it.
+    private var textX: CGFloat { Self.pad + Self.tile + 20 }
+    private func textWidth(_ width: CGFloat) -> CGFloat { width - textX - Self.pad }
+    private var pointIndent: CGFloat { 28 }
+    private var leadTop: CGFloat { Self.pad + 26 + 10 }
+    private func height(of l: NSTextField, width: CGFloat) -> CGFloat {
+        ceil(l.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height)
     }
-    private func textHeight(_ width: CGFloat) -> CGFloat {
-        detail.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: textWidth(width), height: .greatestFiniteMagnitude)).height
-    }
-    private var linkHeight: CGFloat { link.map { $0.intrinsicContentSize.height + 12 } ?? 0 }
 
-    func height(for width: CGFloat) -> CGFloat {
-        title.isEmpty ? max(textHeight(width) + linkHeight, control.intrinsicContentSize.height) + 16
-            : textTop + textHeight(width) + linkHeight + 8
+    /// Where each part goes for a width: the lead, the divider, each point, the link, the height.
+    private func frames(_ width: CGFloat) -> (lead: NSRect, divider: CGFloat, points: [NSRect], link: NSRect?, height: CGFloat) {
+        let w = textWidth(width)
+        // NSTextField draws its text 2 px in from its frame: the frame goes 2 px left, so the
+        // text lines up with the heading and the icons drawn at textX
+        let lh = height(of: lead, width: w + 4)
+        let leadFrame = NSRect(x: textX - 2, y: leadTop, width: w + 4, height: lh)
+        var y = leadFrame.maxY + 20
+        let divider = y
+        y += 20
+        var pointFrames: [NSRect] = []
+        for p in points {
+            let pw = w - pointIndent + 4
+            let ph = height(of: p.label, width: pw)
+            pointFrames.append(NSRect(x: textX + pointIndent - 2, y: y, width: pw, height: ph))
+            y += ph + 12
+        }
+        var linkFrame: NSRect?
+        if let link {
+            y += 6
+            let s = link.intrinsicContentSize
+            linkFrame = NSRect(x: textX, y: y, width: min(s.width, w), height: s.height)
+            y += s.height + 12
+        }
+        return (leadFrame, divider, pointFrames, linkFrame, y - 12 + Self.pad)
     }
+
+    func height(for width: CGFloat) -> CGFloat { frames(width).height }
 
     override func layout() {
         super.layout()
-        let s = control.intrinsicContentSize
-        let th = textHeight(bounds.width)
-        let middle = title.isEmpty ? textTop + max(th + linkHeight, s.height) / 2 : 30
-        control.frame = NSRect(x: bounds.width - s.width, y: middle - s.height / 2, width: s.width, height: s.height)
-        let ty = title.isEmpty ? middle - (th + linkHeight) / 2 : textTop
-        detail.frame = NSRect(x: 0, y: ty, width: textWidth(bounds.width), height: th)
-        detail.textColor = Palette.of(self).textSecondary
-        if let link {
-            let ls = link.intrinsicContentSize
-            link.frame = NSRect(x: 0, y: ty + th + 12, width: min(ls.width, bounds.width), height: ls.height)
+        let p = Palette.of(self)
+        let f = frames(bounds.width)
+        lead.frame = f.lead
+        lead.textColor = p.text
+        for (point, frame) in zip(points, f.points) {
+            point.label.frame = frame
+            point.label.textColor = p.textSecondary
         }
+        let s = button.intrinsicContentSize
+        button.frame = NSRect(x: bounds.width - Self.pad - s.width, y: Self.pad + 13 - s.height / 2, width: s.width, height: s.height)
+        if let link, let lf = f.link { link.frame = lf }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard !title.isEmpty else { return }
-        Draw.text(title, in: NSRect(x: 0, y: 20, width: bounds.width - control.intrinsicContentSize.width - 16, height: 20),
-                  font: NSFont.systemFont(ofSize: 14, weight: .semibold), color: Palette.of(self).text)
+        let p = Palette.of(self)
+        let panel = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let shape = NSBezierPath(roundedRect: panel, xRadius: 12, yRadius: 12)
+        // the panel: the cards' fill with a wash of the accent fading out to the right, so it
+        // reads as the page's header and not as another card
+        p.hover.setFill()
+        shape.fill()
+        NSGradient(starting: p.accent.withAlphaComponent(p.dark ? 0.16 : 0.10), ending: p.accent.withAlphaComponent(0))?
+            .draw(in: shape, angle: 0)
+        p.border.setStroke()
+        shape.stroke()
+
+        let tile = NSRect(x: Self.pad, y: Self.pad, width: Self.tile, height: Self.tile)
+        Draw.roundedRect(tile, radius: 12, fill: p.accent.withAlphaComponent(p.dark ? 0.24 : 0.14))
+        Draw.icon(icon, in: tile, size: 24, color: p.accent)
+
+        Draw.text(title, in: NSRect(x: textX, y: Self.pad, width: bounds.width - textX - Self.pad - button.intrinsicContentSize.width - 16, height: 26),
+                  font: Self.titleFont, color: p.text)
+
+        let f = frames(bounds.width)
+        p.divider.setFill()
+        NSRect(x: textX, y: f.divider, width: textWidth(bounds.width), height: 1).fill()
+        for (point, frame) in zip(points, f.points) {
+            // the icon on the point's first line
+            let line = ceil(Metrics.textSm.ascender - Metrics.textSm.descender)
+            Draw.icon(point.icon, in: NSRect(x: textX, y: frame.minY, width: 16, height: line), size: 16, color: p.accent)
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() { needsLayout = true; needsDisplay = true }
