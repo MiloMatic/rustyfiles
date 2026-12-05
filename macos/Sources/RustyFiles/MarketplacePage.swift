@@ -100,7 +100,7 @@ enum MarketplacePage {
         var rows: [SettingsRow] = [.intro(
             icon: "store",
             title: String(localized: "Packages made by the community"),
-            lead: String(localized: "Packages add right-click actions, cards in the details pane and filters to rustyfiles. They are made by the community and other developers, not by rustyfiles."),
+            lead: String(localized: "Packages add right-click actions, cards in the details pane, panels in the sidebar and filters to rustyfiles. They are made by the community and other developers, not by rustyfiles."),
             points: [
                 ("shield-check", String(localized: "A package runs programs of its own, never code inside rustyfiles, and can do anything you can. Install only packages you trust.")),
                 // GitHub's packages are installed with Install and never land in Local packages,
@@ -161,6 +161,12 @@ enum MarketplacePage {
         for offer in available {
             let m = offer.manifest
             let state = String(localized: "Version \(m.version), from \(offer.source.name)")
+            // a web panel is only for a package of the user's own (Marketplace.install refuses it
+            // from anywhere else), so such a listing says so rather than offer a button that fails
+            if !(offer.source is LocalPackageSource), !(m.contributes.webPanels ?? []).isEmpty {
+                rows.append(card(m, state: state + " · " + String(localized: "Has a web panel: only from Local packages"), buttons: []))
+                continue
+            }
             rows.append(card(m, state: state, buttons: [(String(localized: "Install"), { install(offer) })]))
         }
         return rows
@@ -172,11 +178,13 @@ enum MarketplacePage {
             (m.contributes.contextActions ?? []).isEmpty ? nil : String(localized: "right-click actions"),
             (m.contributes.toolbarFilters ?? []).isEmpty ? nil : String(localized: "a filter in the command bar"),
             (m.contributes.detailSections ?? []).isEmpty ? nil : String(localized: "a section in the details pane"),
+            (m.contributes.panels ?? []).isEmpty ? nil : String(localized: "a panel"),
+            (m.contributes.webPanels ?? []).isEmpty ? nil : String(localized: "a web panel"),
         ].compactMap { $0 }
         var detail = state
         if let a = m.author { detail += " · " + a }
         if !adds.isEmpty { detail += " · " + String(localized: "Adds \(adds.joined(separator: ", "))") }
         if let d = m.description { detail += "\n" + d }
-        return .card(title: m.name, detail: detail, icon: Marketplace.icon(m.contributes.contextActions?.first?.icon ?? m.contributes.toolbarFilters?.first?.icon ?? m.contributes.detailSections?.first?.icon ?? "package"), control: .buttons(buttons))
+        return .card(title: m.name, detail: detail, icon: Marketplace.icon(m.contributes.contextActions?.first?.icon ?? m.contributes.toolbarFilters?.first?.icon ?? m.contributes.detailSections?.first?.icon ?? m.contributes.panels?.first?.icon ?? "package"), control: .buttons(buttons))
     }
 }
