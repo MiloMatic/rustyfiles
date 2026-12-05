@@ -384,10 +384,19 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     /// The pane shows the focused item: the last one clicked, else the first selected.
     func updatePreview() {
-        guard previewShown, archive == nil, folder != nil else { return previewPane.show(nil) }
+        guard previewShown, archive == nil, folder != nil else {
+            previewPane.showSelection([], folder: nil)
+            return previewPane.show(nil)
+        }
         let row = viewMode == .details && selectedRows.contains(table.selectedRow) ? table.selectedRow : selectedRows.first
-        guard let row, let p = folder?.childPath(row: UInt32(row)) else { return previewPane.show(nil) }
+        guard let row, let p = folder?.childPath(row: UInt32(row)) else {
+            previewPane.showSelection([], folder: nil)
+            return previewPane.show(nil)
+        }
         previewPane.show(URL(fileURLWithPath: p))
+        // the packages' sections act on the whole selection (marketplace/README.md)
+        previewPane.sections.onDone = { [weak self] made in self?.reloadSelecting(made) }
+        previewPane.showSelection(selectedURLs, folder: url?.isFileURL == true ? url : nil)
     }
 
     private func layoutCard() {

@@ -7,8 +7,8 @@ extension Notification.Name {
 
 /// Marketplace packages (marketplace/README.md): like add-ons, never code loaded into
 /// rustyfiles. A package is a package.json that says what it adds (right-click actions,
-/// toolbar filters) and the programs of its own that do it; rustyfiles draws every menu and
-/// control itself and only runs those programs.
+/// toolbar filters, sections in the details pane) and the programs of its own that do it;
+/// rustyfiles draws every menu and control itself and only runs those programs.
 ///
 /// WHERE THEY COME FROM: a `PackageSource`. For now only the local one, a folder with one
 /// package per subfolder or .zip, put there by the user; a remote index can be
@@ -30,6 +30,7 @@ struct PackageManifest: Codable, Sendable, Equatable {
     struct Contributes: Codable, Sendable, Equatable {
         var contextActions: [ContextAction]?
         var toolbarFilters: [ToolbarFilter]?
+        var detailSections: [DetailSection]?
     }
 
     /// A command in the right-click menu of files: `program` (a path inside the package) runs
@@ -57,8 +58,39 @@ struct PackageManifest: Codable, Sendable, Equatable {
         let args: [String]?
     }
 
+    /// A section in the details pane for the selected files: a dropdown of choices the
+    /// package lists (in groups with a heading) and a button that runs `program` with `args`,
+    /// where "{choice}" stands for the chosen option's id and "{paths}" for the files.
+    struct DetailSection: Codable, Sendable, Equatable {
+        let id: String
+        let title: String
+        let icon: String?
+        /// as for ContextAction: UTType identifiers the files must conform to; none: all files
+        let fileTypes: [String]?
+        let multiple: Bool?
+        let choices: [ChoiceGroup]?
+        /// The button's title; "Run" when there is none.
+        let button: String?
+        let program: String
+        let args: [String]?
+    }
+
+    struct ChoiceGroup: Codable, Sendable, Equatable {
+        /// The heading above the group's options; none: no heading.
+        let title: String?
+        let options: [Choice]
+    }
+
+    struct Choice: Codable, Sendable, Equatable {
+        let id: String
+        let title: String
+        /// A line under the dropdown while this option is chosen (size, codec, what it is for).
+        let detail: String?
+    }
+
     var programs: [String] {
         (contributes.contextActions ?? []).map(\.program) + (contributes.toolbarFilters ?? []).map(\.program)
+            + (contributes.detailSections ?? []).map(\.program)
     }
 }
 

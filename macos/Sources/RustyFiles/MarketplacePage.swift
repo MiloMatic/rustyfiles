@@ -59,7 +59,7 @@ enum MarketplacePage {
         if listed == nil && problem == nil { read() }
         var rows: [SettingsRow] = [.section(String(localized: "Marketplace"))]
         rows.append(.card(
-            title: String(localized: "Packages add right-click actions and filters"),
+            title: String(localized: "Packages add right-click actions, filters and more"),
             detail: String(localized: "A package is a set of programs of its own: rustyfiles shows what it adds and runs its programs, never its code inside rustyfiles. Put a package's folder or .zip in \((Marketplace.sourceDir.path as NSString).abbreviatingWithTildeInPath), then click Look again."),
             icon: "store", control: .buttons([
                 (String(localized: "Look again"), { listed = nil; problem = nil; read() }),
@@ -104,12 +104,13 @@ enum MarketplacePage {
             let adds = [
                 (m.contributes.contextActions ?? []).isEmpty ? nil : String(localized: "right-click actions"),
                 (m.contributes.toolbarFilters ?? []).isEmpty ? nil : String(localized: "a filter in the command bar"),
+                (m.contributes.detailSections ?? []).isEmpty ? nil : String(localized: "a section in the details pane"),
             ].compactMap { $0 }
             var detail = state
             if let a = m.author { detail += " · " + a }
             if !adds.isEmpty { detail += " · " + String(localized: "Adds \(adds.joined(separator: ", "))") }
             if let d = m.description { detail += "\n" + d }
-            rows.append(.card(title: m.name, detail: detail, icon: Marketplace.icon(m.contributes.contextActions?.first?.icon ?? m.contributes.toolbarFilters?.first?.icon ?? "package"), control: .buttons(buttons)))
+            rows.append(.card(title: m.name, detail: detail, icon: Marketplace.icon(m.contributes.contextActions?.first?.icon ?? m.contributes.toolbarFilters?.first?.icon ?? m.contributes.detailSections?.first?.icon ?? "package"), control: .buttons(buttons)))
         }
         return rows
     }
