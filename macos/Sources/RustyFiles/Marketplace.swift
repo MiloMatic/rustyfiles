@@ -61,6 +61,19 @@ struct PackageManifest: Codable, Sendable, Equatable {
     let author: String?
     let minAppVersion: String?
     let contributes: Contributes
+    /// What each version changed, so an update can say what it brings before it is installed.
+    let changes: [Change]?
+
+    struct Change: Codable, Sendable, Equatable {
+        let version: String
+        let notes: [String]
+    }
+
+    /// The changes of the versions after `installed`, newest first.
+    func changes(since installed: String) -> [Change] {
+        (changes ?? []).filter { Addons.newer($0.version, than: installed) }
+            .sorted { Addons.newer($0.version, than: $1.version) }
+    }
 
     struct Contributes: Codable, Sendable, Equatable {
         var contextActions: [ContextAction]?
