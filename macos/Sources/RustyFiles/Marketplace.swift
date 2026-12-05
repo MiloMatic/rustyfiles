@@ -3,39 +3,59 @@ import AppKit
 extension Notification.Name {
     /// A package was installed, removed, updated, turned on or off.
     static let rfMarketplaceChanged = Notification.Name("rustyfiles.marketplaceChanged")
-    /// PackageUpdates.count changed.
+    /// PackageUpdates changed: how many there are, or whether they have been seen.
     static let rfPackageUpdatesChanged = Notification.Name("rustyfiles.packageUpdatesChanged")
 }
 
-/// How many installed packages a source offers a newer version of: Settings shows it beside
+/// The installed packages a source offers a newer version of: Settings shows how many beside
 /// Marketplace ("Marketplace (1)"). Read off the main thread when Settings opens, and again
 /// whenever the Marketplace page reads its sources or changes a package.
 @MainActor
 enum PackageUpdates {
-    private(set) static var count = 0
+    /// "id@version" of each update offered.
+    private static var offered: Set<String> = []
     private static var checking = false
+    /// The updates offered when the Marketplace page was last opened. Kept in the defaults so
+    /// an update looked at but left alone stops drawing attention, also after a restart, until
+    /// a version that was not there then is offered.
+    private static let seenKey = "packageUpdatesSeen"
+
+    static var count: Int { offered.count }
+
+    /// Whether an update is offered that the Marketplace page has not been opened on since.
+    static var unseen: Bool {
+        !offered.isSubset(of: Set(UserDefaults.standard.stringArray(forKey: seenKey) ?? []))
+    }
 
     static func check() {
         guard !checking else { return }
         checking = true
         Task.detached(priority: .utility) {
-            let n = count(offered: (try? Marketplace.list()) ?? [], installed: Marketplace.installed())
+            let u = updates(offered: (try? Marketplace.list()) ?? [], installed: Marketplace.installed())
             await MainActor.run {
                 checking = false
-                set(n)
+                set(u)
             }
         }
     }
 
-    nonisolated static func count(offered: [PackageListing], installed: [InstalledPackage]) -> Int {
-        installed.filter { have in
-            offered.contains { $0.manifest.id == have.manifest.id && Addons.newer($0.manifest.version, than: have.manifest.version) }
-        }.count
+    nonisolated static func updates(offered: [PackageListing], installed: [InstalledPackage]) -> Set<String> {
+        Set(installed.compactMap { have in
+            offered.first { $0.manifest.id == have.manifest.id && Addons.newer($0.manifest.version, than: have.manifest.version) }
+                .map { "\($0.manifest.id)@\($0.manifest.version)" }
+        })
     }
 
-    static func set(_ n: Int) {
-        guard n != count else { return }
-        count = n
+    static func set(_ u: Set<String>) {
+        guard u != offered else { return }
+        offered = u
+        NotificationCenter.default.post(name: .rfPackageUpdatesChanged, object: nil)
+    }
+
+    /// The Marketplace page is open: the updates it shows have been seen.
+    static func markSeen() {
+        guard unseen else { return }
+        UserDefaults.standard.set(offered.sorted(), forKey: seenKey)
         NotificationCenter.default.post(name: .rfPackageUpdatesChanged, object: nil)
     }
 }
