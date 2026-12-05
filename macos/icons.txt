@@ -13,6 +13,7 @@ chevron-right
 chevron-up
 circle-alert
 circle-plus
+circle-question-mark
 clipboard-copy
 clipboard-paste
 copy

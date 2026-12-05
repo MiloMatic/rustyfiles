@@ -41,8 +41,10 @@ final class PackageSectionsView: FlippedView {
 
     private enum ReportView {
         case heading(NSTextField)
-        case row(NSTextField, NSTextField)
+        case row(NSTextField, NSTextField, HelpIcon?)
         case text(NSTextField)
+        /// a thin line between the table and the text under it
+        case divider(NSView)
     }
 
     private var shown: [Shown] = []
@@ -247,7 +249,8 @@ final class PackageSectionsView: FlippedView {
         s.reportViews.forEach { v in
             switch v {
             case .heading(let l), .text(let l): l.removeFromSuperview()
-            case .row(let a, let b): a.removeFromSuperview(); b.removeFromSuperview()
+            case .row(let a, let b, let h): a.removeFromSuperview(); b.removeFromSuperview(); h?.removeFromSuperview()
+            case .divider(let d): d.removeFromSuperview()
             }
         }
         s.reportViews = []
@@ -268,9 +271,10 @@ final class PackageSectionsView: FlippedView {
                 s.status.stringValue = text
                 s.status.textColor = tone(m) ?? p.text
             case "heading":
+                // the headings stand out from the rows under them: bolder and in the text colour
                 let l = NSTextField(labelWithString: text.uppercased())
-                l.font = Metrics.textXsSemibold
-                l.textColor = p.textSecondary
+                l.font = NSFontManager.shared.convert(Metrics.textXsSemibold, toHaveTrait: .boldFontMask)
+                l.textColor = p.text
                 s.card.addSubview(l)
                 s.reportViews.append(.heading(l))
             case "row":
@@ -280,13 +284,27 @@ final class PackageSectionsView: FlippedView {
                 a.lineBreakMode = .byTruncatingTail
                 let b = NSTextField(labelWithString: m["value"] as? String ?? "")
                 b.font = Metrics.textXs
-                b.textColor = tone(m) ?? p.text
+                b.textColor = tone(m) ?? p.textSecondary
                 b.alignment = .right
                 if let d = m["detail"] as? String { a.toolTip = d; b.toolTip = d }
+                let help = (m["help"] as? String).map(HelpIcon.init(text:))
+                help?.contentTintColor = p.textTertiary
                 s.card.addSubview(a)
                 s.card.addSubview(b)
-                s.reportViews.append(.row(a, b))
+                help.map(s.card.addSubview)
+                s.reportViews.append(.row(a, b, help))
             case "text":
+                if let last = s.reportViews.last {
+                    switch last {
+                    case .heading, .row:
+                        let d = NSView()
+                        d.wantsLayer = true
+                        d.layer?.backgroundColor = p.divider.cgColor
+                        s.card.addSubview(d)
+                        s.reportViews.append(.divider(d))
+                    case .text, .divider: break
+                    }
+                }
                 let l = NSTextField(wrappingLabelWithString: text)
                 l.font = Metrics.textXs
                 l.textColor = p.textSecondary
@@ -340,6 +358,19 @@ final class PackageSectionsView: FlippedView {
             var cy: CGFloat = 12
             s.icon.frame = NSRect(x: 12, y: cy, width: 16, height: 16)
             s.title.frame = NSRect(x: 34, y: cy, width: inner - 22, height: 16)
+            // the status ("23 issues found", "Checking…") on the right of the title when both fit
+            var statusBeside = false
+            if !s.status.isHidden {
+                let font = s.status.font ?? Metrics.textXsSemibold
+                let sw = ceil((s.status.stringValue as NSString).size(withAttributes: [.font: font]).width) + 6
+                let tw = ceil((s.title.stringValue as NSString).size(withAttributes: [.font: s.title.font ?? font]).width) + 6
+                if sw + tw + 12 <= inner - 22 {
+                    statusBeside = true
+                    s.status.frame = NSRect(x: 12 + inner - sw + 2, y: cy, width: sw, height: 16)
+                    s.status.alignment = .right
+                    s.title.frame.size.width = inner - 22 - sw - 8
+                }
+            }
             cy += 22
             if let sub = s.subtitle {
                 sub.frame = NSRect(x: 12, y: cy, width: inner, height: 16)
@@ -356,7 +387,8 @@ final class PackageSectionsView: FlippedView {
                 s.detail.frame = NSRect(x: 12, y: cy, width: inner, height: h)
                 cy += h + 8
             }
-            if !s.status.isHidden {
+            if !s.status.isHidden && !statusBeside {
+                s.status.alignment = .left
                 s.status.preferredMaxLayoutWidth = inner
                 let h = s.status.sizeThatFits(NSSize(width: inner, height: 400)).height
                 s.status.frame = NSRect(x: 12, y: cy, width: inner, height: h)
@@ -365,14 +397,28 @@ final class PackageSectionsView: FlippedView {
             for v in s.reportViews {
                 switch v {
                 case .heading(let l):
-                    cy += 4
+                    cy += 6
                     l.frame = NSRect(x: 12, y: cy, width: inner, height: 16)
                     cy += 18
-                case .row(let a, let b):
-                    let vw = min(b.intrinsicContentSize.width, inner / 2)
-                    a.frame = NSRect(x: 12, y: cy, width: inner - vw - 8, height: 16)
+                case .row(let a, let b, let help):
+                    // measured from the text itself, with room for the field's own margins: the
+                    // field's intrinsic width left the last glyph of the values cut off
+                    func textWidth(_ f: NSTextField) -> CGFloat {
+                        ceil((f.stringValue as NSString).size(withAttributes: [.font: f.font ?? Metrics.textXs]).width) + 6
+                    }
+                    let vw = min(textWidth(b), inner / 2)
+                    var aw = inner - vw - 8
+                    if let help {
+                        aw = min(textWidth(a), aw - 18)
+                        help.frame = NSRect(x: 12 + aw + 3, y: cy + 2, width: 12, height: 12)
+                    }
+                    a.frame = NSRect(x: 12, y: cy, width: aw, height: 16)
                     b.frame = NSRect(x: 12 + inner - vw, y: cy, width: vw, height: 16)
                     cy += 18
+                case .divider(let d):
+                    cy += 6
+                    d.frame = NSRect(x: 12, y: cy, width: inner, height: 1)
+                    cy += 1 + 8
                 case .text(let l):
                     l.preferredMaxLayoutWidth = inner
                     let h = l.sizeThatFits(NSSize(width: inner, height: 400)).height
@@ -412,5 +458,82 @@ private final class ReportOutput: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let text = String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return text.split(separator: "\n").suffix(3).joined(separator: "\n")
+    }
+}
+
+/// The ? beside a report row (`help`): its text shows as soon as the pointer is on it, as a
+/// tooltip would after about a second, which is long for a hint someone is looking for.
+@MainActor private final class HelpIcon: NSImageView {
+    let text: String
+    private var tip: NSPanel?
+
+    init(text: String) {
+        self.text = text
+        super.init(frame: .zero)
+        image = Icons.named("circle-question-mark")
+        imageScaling = .scaleProportionallyUpOrDown
+        setAccessibilityHelp(text)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        // only our own: AppKit keeps tooltips as tracking areas too (see BookmarksBar)
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { show() }
+    override func mouseExited(with event: NSEvent) { hide() }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { hide() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    private func hide() {
+        guard let tip else { return }
+        tip.parent?.removeChildWindow(tip)
+        tip.orderOut(nil)
+        self.tip = nil
+    }
+
+    private func show() {
+        guard tip == nil, let window else { return }
+        let p = Palette.of(self)
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = Metrics.textXs
+        label.textColor = p.text
+        label.preferredMaxLayoutWidth = 240
+        let size = label.sizeThatFits(NSSize(width: 240, height: 1000))
+        let pad: CGFloat = 8
+        let w = ceil(size.width) + pad * 2, h = ceil(size.height) + pad * 2
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        content.wantsLayer = true
+        content.layer?.backgroundColor = p.cardBg.cgColor
+        content.layer?.borderColor = p.border.cgColor
+        content.layer?.borderWidth = 1
+        content.layer?.cornerRadius = 6
+        label.frame = NSRect(x: pad, y: pad, width: ceil(size.width), height: ceil(size.height))
+        content.addSubview(label)
+        let panel = NSPanel(contentRect: content.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.ignoresMouseEvents = true
+        panel.appearance = window.effectiveAppearance
+        panel.contentView = content
+        // under the ?, kept on the screen (above it when there is no room below)
+        let r = window.convertToScreen(convert(bounds, to: nil))
+        var origin = NSPoint(x: r.midX - w / 2, y: r.minY - 6 - h)
+        if let vis = window.screen?.visibleFrame {
+            origin.x = min(max(origin.x, vis.minX + 4), vis.maxX - w - 4)
+            if origin.y < vis.minY + 4 { origin.y = r.maxY + 6 }
+        }
+        panel.setFrameOrigin(origin)
+        window.addChildWindow(panel, ordered: .above)
+        tip = panel
     }
 }
