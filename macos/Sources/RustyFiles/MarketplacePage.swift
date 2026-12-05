@@ -51,6 +51,19 @@ enum MarketplacePage {
         }
     }
 
+    /// What the versions after the installed one changed, with the update itself one click away.
+    private static func showChanges(_ offer: PackageListing, _ changes: [PackageManifest.Change]) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "What's new in \(offer.manifest.name)")
+        alert.informativeText = changes.map { c in
+            String(localized: "Version \(c.version)") + "\n" + c.notes.map { "• " + $0 }.joined(separator: "\n")
+        }.joined(separator: "\n\n")
+        alert.addButton(withTitle: String(localized: "Update to \(offer.manifest.version)"))
+        alert.addButton(withTitle: String(localized: "Close"))
+        let done: (NSApplication.ModalResponse) -> Void = { if $0 == .alertFirstButtonReturn { install(offer) } }
+        if let window = NSApp.keyWindow { alert.beginSheetModal(for: window, completionHandler: done) } else { done(alert.runModal()) }
+    }
+
     private static func attempt(_ work: () throws -> Void) {
         do { try work(); problem = nil } catch { problem = error.localizedDescription }
         changed()
@@ -87,6 +100,10 @@ enum MarketplacePage {
             var buttons: [(String, () -> Void)] = []
             if let have {
                 if let offer, Addons.newer(offer.manifest.version, than: have.manifest.version) {
+                    let changes = offer.manifest.changes(since: have.manifest.version)
+                    if !changes.isEmpty {
+                        buttons.append((String(localized: "What's new"), { showChanges(offer, changes) }))
+                    }
                     buttons.append((String(localized: "Update to \(offer.manifest.version)"), { install(offer) }))
                 }
                 buttons.append(have.enabled
