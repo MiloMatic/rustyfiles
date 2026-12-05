@@ -59,13 +59,14 @@ enum PackageActions {
     }
 
     /// `template` with "{paths}" (the files), "{folder}" and "{choice}" put in.
-    static func arguments(_ template: [String]?, urls: [URL], folder: URL?, choice: String = "") -> [String] {
+    static func arguments(_ template: [String]?, urls: [URL], folder: URL?, choice: String = "", toggle: String? = nil) -> [String] {
         var args: [String] = []
         for a in template ?? ["{paths}"] {
             switch a {
             case "{paths}": args += urls.map(\.path)
             case "{folder}": args.append((folder ?? urls[0].deletingLastPathComponent()).path)
             case "{choice}": args.append(choice)
+            case "{toggle}": if let toggle { args.append(toggle) }
             default: args.append(a)
             }
         }
@@ -80,10 +81,11 @@ enum PackageActions {
 
     /// Runs a package's `program` on `urls` with a Status Center card named `name`. In `args`
     /// "{paths}" is the files, "{folder}" the folder and "{choice}" `choice` (a details-pane
-    /// section's chosen option).
+    /// section's chosen option); "{toggle}" is `toggle` (a section's ticked checkbox), left out
+    /// when it is nil.
     static func run(_ package: InstalledPackage, program: String, args template: [String]?, name: String, choice: String = "",
-                    urls: [URL], folder: URL?, done: @escaping ([String]) -> Void) {
-        let args = arguments(template, urls: urls, folder: folder, choice: choice)
+                    toggle: String? = nil, urls: [URL], folder: URL?, done: @escaping ([String]) -> Void) {
+        let args = arguments(template, urls: urls, folder: folder, choice: choice, toggle: toggle)
         let process = Process()
         process.executableURL = package.program(program)
         process.arguments = args

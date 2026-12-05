@@ -27,6 +27,8 @@ final class PackageSectionsView: FlippedView {
         let popup: NSPopUpButton?
         let detail: NSTextField
         let button: NSButton
+        /// the section's `toggle`, beside the button
+        var checkbox: NSButton?
         /// The report's status line and the views of its headings, rows and texts.
         let status = NSTextField(wrappingLabelWithString: "")
         var reportViews: [ReportView] = []
@@ -141,6 +143,15 @@ final class PackageSectionsView: FlippedView {
         popup.map(card.addSubview)
         addSubview(card)
         let shown = Shown(package: p, section: s, card: card, title: title, icon: icon, subtitle: subtitle, popup: popup, detail: detail, button: button)
+        if let t = s.toggle {
+            let box = NSButton(checkboxWithTitle: t.title, target: self, action: #selector(toggleChanged(_:)))
+            box.font = Metrics.textXs
+            box.controlSize = .small
+            // off until it is ticked once; then as it was last left, for every file
+            box.state = UserDefaults.standard.bool(forKey: Self.toggleKey(p, s)) ? .on : .off
+            card.addSubview(box)
+            shown.checkbox = box
+        }
         showDetail(shown)
         if s.report != nil {
             shown.status.font = Metrics.textXsSemibold
@@ -154,6 +165,15 @@ final class PackageSectionsView: FlippedView {
 
     private static func choiceKey(_ p: InstalledPackage, _ s: PackageManifest.DetailSection) -> String {
         "packageChoice.\(p.manifest.id).\(s.id)"
+    }
+
+    private static func toggleKey(_ p: InstalledPackage, _ s: PackageManifest.DetailSection) -> String {
+        "packageToggle.\(p.manifest.id).\(s.id)"
+    }
+
+    @objc private func toggleChanged(_ sender: NSButton) {
+        guard let s = shown.first(where: { $0.checkbox === sender }) else { return }
+        UserDefaults.standard.set(sender.state == .on, forKey: Self.toggleKey(s.package, s.section))
     }
 
     private func choice(_ s: Shown) -> PackageManifest.Choice? {
@@ -323,8 +343,20 @@ final class PackageSectionsView: FlippedView {
         guard let s = shown.first(where: { $0.button === sender }), !urls.isEmpty else { return }
         let c = choice(s)
         let name = c.map { "\(s.section.title) · \($0.title)" } ?? s.section.title
-        PackageActions.run(s.package, program: s.section.program, args: s.section.args, name: name, choice: c?.id ?? "",
-                           urls: urls, folder: folder) { [weak self] made in self?.onDone?(made) }
+        let toggle = s.checkbox?.state == .on ? s.section.toggle?.value : nil
+        PackageActions.run(s.package, program: s.section.program, args: s.section.args, name: name, choice: c?.id ?? "", toggle: toggle,
+                           urls: urls, folder: folder) { [weak self] made in
+            guard let self else { return }
+            // a program that changed the selected file itself (Replace file) leaves the same
+            // selection, so show() would keep the report of the file as it was: make it again
+            // (`made` holds file names; the selection is in one folder)
+            let selected = Set(self.urls.map(\.lastPathComponent))
+            if made.contains(where: selected.contains) {
+                self.madeFor = []
+                self.show(self.urls, folder: self.folder)
+            }
+            self.onDone?(made)
+        }
     }
 
     /// The preview pane lays the cards out (layoutCards) in its own layout, above the scroll
@@ -430,6 +462,11 @@ final class PackageSectionsView: FlippedView {
             let bh = s.button.intrinsicContentSize.height
             let bw = max(s.button.intrinsicContentSize.width, 96)
             s.button.frame = NSRect(x: 12 + inner - bw + 6, y: cy, width: bw, height: bh)
+            if let box = s.checkbox {
+                // in the left column, on the button's line
+                let size = box.intrinsicContentSize
+                box.frame = NSRect(x: 12, y: cy + (bh - size.height) / 2, width: min(size.width, inner - bw - 8), height: size.height)
+            }
             cy += bh + 12
             s.card.frame = NSRect(x: 0, y: y, width: width, height: cy)
             y += cy + 12
