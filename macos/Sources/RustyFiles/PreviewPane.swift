@@ -19,6 +19,8 @@ final class PreviewPane: FlippedView {
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(wrappingLabelWithString: "")
     private let rows = FlippedView()
+    /// Marketplace packages' sections for the selected files, under the properties.
+    let sections = PackageSectionsView()
     private let empty = NSTextField(labelWithString: String(localized: "Select an item to preview"))
     private let emptyIcon = NSImageView()
     private let scroll = NSScrollView()
@@ -45,7 +47,8 @@ final class PreviewPane: FlippedView {
         empty.alignment = .center
         emptyIcon.image = Icons.named("panel-right")
         emptyIcon.contentTintColor = .tertiaryLabelColor
-        [visualBox, nameLabel, rows].forEach(content.addSubview)
+        sections.isHidden = true
+        [visualBox, nameLabel, rows, sections].forEach(content.addSubview)
         scroll.documentView = content
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -98,6 +101,7 @@ final class PreviewPane: FlippedView {
         let details = AppSettings.previewDetails
         nameLabel.isHidden = !details
         rows.isHidden = !details
+        sections.isHidden = !details || sections.isEmpty
         if !details {
             // only the picture, as large as the pane
             let w = scroll.contentSize.width, h = scroll.contentSize.height
@@ -123,6 +127,12 @@ final class PreviewPane: FlippedView {
         let rh = layoutRows(width: inner)
         rows.frame = NSRect(x: 12, y: y, width: inner, height: rh)
         y += rh + 12
+        if !sections.isHidden {
+            y += 4
+            let sh = sections.layoutCards(width: inner)
+            sections.frame = NSRect(x: 12, y: y, width: inner, height: sh)
+            y += sh + 12
+        }
         content.frame = NSRect(x: 0, y: 0, width: w, height: max(y, scroll.contentSize.height))
     }
 
@@ -138,7 +148,13 @@ final class PreviewPane: FlippedView {
         nameLabel.frame = NSRect(x: x, y: 12, width: inner, height: nh)
         let rh = layoutRows(width: inner)
         rows.frame = NSRect(x: x, y: 12 + nh + 10, width: inner, height: rh)
-        content.frame = NSRect(x: 0, y: 0, width: w, height: max(12 + nh + 10 + rh + 12, side + 24, h))
+        var bottom = 12 + nh + 10 + rh + 12
+        if !sections.isHidden {
+            let sh = sections.layoutCards(width: min(inner, 360))
+            sections.frame = NSRect(x: x, y: bottom + 4, width: min(inner, 360), height: sh)
+            bottom += 4 + sh + 12
+        }
+        content.frame = NSRect(x: 0, y: 0, width: w, height: max(bottom, side + 24, h))
     }
 
     /// Key 92 wide in the secondary colour, the value beside it (`prop_row`).
@@ -242,6 +258,14 @@ final class PreviewPane: FlippedView {
                 p.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             }
         }
+    }
+
+    /// The selected files, for the packages' sections (which act on all of them, while the
+    /// picture and properties are the focused one's).
+    func showSelection(_ urls: [URL], folder: URL?) {
+        sections.show(urls, folder: folder)
+        sections.isHidden = !AppSettings.previewDetails || sections.isEmpty
+        needsLayout = true
     }
 
     /// Forgets what it showed, so the next `show` reads it again (the file changed).

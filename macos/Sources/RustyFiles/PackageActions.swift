@@ -20,19 +20,25 @@ enum PackageActions {
     /// The actions of the packages that are on which take every one of `urls`.
     static func offers(for urls: [URL]) -> [Offer] {
         guard !urls.isEmpty else { return [] }
-        let types = urls.map { u -> UTType? in
-            (try? u.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: u.pathExtension)
-        }
+        let types = contentTypes(urls)
         var out: [Offer] = []
         for p in EnabledPackages.all {
-            for a in p.manifest.contributes.contextActions ?? [] {
-                if urls.count > 1, a.multiple != true { continue }
-                let wanted = (a.fileTypes ?? []).compactMap { UTType($0) }
-                let fits = wanted.isEmpty || types.allSatisfy { t in t.map { t in wanted.contains { t.conforms(to: $0) } } ?? false }
-                if fits { out.append(Offer(package: p, action: a)) }
+            for a in p.manifest.contributes.contextActions ?? [] where takes(types, fileTypes: a.fileTypes, multiple: a.multiple) {
+                out.append(Offer(package: p, action: a))
             }
         }
         return out
+    }
+
+    static func contentTypes(_ urls: [URL]) -> [UTType?] {
+        urls.map { u in (try? u.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: u.pathExtension) }
+    }
+
+    /// Whether a contribution with these `fileTypes` and `multiple` takes files of `types`.
+    static func takes(_ types: [UTType?], fileTypes: [String]?, multiple: Bool?) -> Bool {
+        guard !types.isEmpty, types.count == 1 || multiple == true else { return false }
+        let wanted = (fileTypes ?? []).compactMap { UTType($0) }
+        return wanted.isEmpty || types.allSatisfy { t in t.map { t in wanted.contains { t.conforms(to: $0) } } ?? false }
     }
 
     /// The packages' part of the files' Quick Actions submenu: their actions one after another,
@@ -54,27 +60,36 @@ enum PackageActions {
 
     /// Runs the action's program on `urls`; `done` gets the names of the files it made.
     static func run(_ o: Offer, urls: [URL], folder: URL?, done: @escaping ([String]) -> Void) {
+        let name = o.action.submenu.map { "\($0) › \(o.action.title)" } ?? o.action.title
+        run(o.package, program: o.action.program, args: o.action.args, name: name, urls: urls, folder: folder, done: done)
+    }
+
+    /// Runs a package's `program` on `urls` with a Status Center card named `name`. In `args`
+    /// "{paths}" is the files, "{folder}" the folder and "{choice}" `choice` (a details-pane
+    /// section's chosen option).
+    static func run(_ package: InstalledPackage, program: String, args template: [String]?, name: String, choice: String = "",
+                    urls: [URL], folder: URL?, done: @escaping ([String]) -> Void) {
         var args: [String] = []
-        for a in o.action.args ?? ["{paths}"] {
+        for a in template ?? ["{paths}"] {
             switch a {
             case "{paths}": args += urls.map(\.path)
             case "{folder}": args.append((folder ?? urls[0].deletingLastPathComponent()).path)
+            case "{choice}": args.append(choice)
             default: args.append(a)
             }
         }
         let process = Process()
-        process.executableURL = o.package.program(o.action.program)
+        process.executableURL = package.program(program)
         process.arguments = args
         process.currentDirectoryURL = folder ?? urls[0].deletingLastPathComponent()
         var env = ProcessInfo.processInfo.environment
-        env["RF_PACKAGE_DIR"] = o.package.dir.path
+        env["RF_PACKAGE_DIR"] = package.dir.path
         process.environment = env
         let out = Pipe(), err = Pipe()
         process.standardOutput = out
         process.standardError = err
         process.standardInput = FileHandle.nullDevice
 
-        let name = o.action.submenu.map { "\($0) › \(o.action.title)" } ?? o.action.title
         let title = urls.count == 1 ? "\(name): \(urls[0].lastPathComponent)" : String(localized: "\(name): \(urls.count) items")
         let log = PackageOutput()
         let card = StatusCenter.shared.add(title: title, folder: nil, cancel: { log.stopped = true; process.terminate() })
@@ -105,7 +120,7 @@ enum PackageActions {
                 } else if status == 0 {
                     card.succeed()
                 } else {
-                    card.fail(message.isEmpty ? String(localized: "\(o.package.manifest.name) stopped with code \(Int(status)).") : message)
+                    card.fail(message.isEmpty ? String(localized: "\(package.manifest.name) stopped with code \(Int(status)).") : message)
                 }
                 // the folder is listed again either way: a failed run may have made some files
                 done(made)
