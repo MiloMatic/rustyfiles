@@ -12,7 +12,7 @@ protocol PackagePanelContent: AnyObject {
     func hidden()
     /// Where the panel is (the window's folder and selection).
     func context(_ v: PackageContext.Value, dark: Bool)
-    /// The package was turned off or removed.
+    /// The package was removed.
     func stop()
     /// The height changed, or the card's line under the title did (loading, an error).
     var onChange: (() -> Void)? { get set }
@@ -278,7 +278,7 @@ final class PackagePanelHost {
                 next.append(c)
             }
         }
-        // panels of packages turned off or removed end at once; those only not wanted for this
+        // panels of packages removed end at once; those only not wanted for this
         // selection are hidden, and end after PackagePanelLimits.idleStop if they stay so
         let enabled = Set(packages.map(\.manifest.id))
         for (k, c) in made where !want.contains(k) {
