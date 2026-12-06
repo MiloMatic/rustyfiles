@@ -49,7 +49,7 @@ enum PackagePanelLimits {
 }
 
 /// One running panel program: started when its panel is shown, ended when the panel has been
-/// hidden a while, the package is turned off, or the app quits. It speaks JSON lines:
+/// hidden a while, the package is removed, or the app quits. It speaks JSON lines:
 ///   rustyfiles → {"type":"context","folder","selection","count","appearance"}
 ///   rustyfiles → {"type":"event","id","kind","value"}
 ///   program → {"type":"view","body":[nodes]} | {"type":"update","id","props"} | task and created lines
@@ -270,7 +270,7 @@ final class PackagePanelSession {
         input = nil
         for card in tasks.values { card.fail(String(localized: "\(package.manifest.name)'s panel stopped.")) }
         tasks = [:]
-        // ended because rustyfiles asked (hidden, turned off, a broken limit already reported)
+        // ended because rustyfiles asked (hidden, removed, a broken limit already reported)
         if stopping { stopping = false; return }
         let text = errorTail.text
         if !text.isEmpty { onEnded?(text); return }

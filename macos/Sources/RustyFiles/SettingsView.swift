@@ -51,7 +51,9 @@ enum SettingsPage: CaseIterable {
 /// One line of a settings page.
 @MainActor
 enum SettingsRow {
-    case section(String)
+    /// A heading over a group of cards, with a button of the group's own at its right
+    /// (the Marketplace's Update all).
+    case section(String, button: (title: String, icon: String, action: () -> Void)? = nil)
     /// A panel at the top of a page that says what the whole page is about (Marketplace): an
     /// icon, a heading with the page's one button, a lead line, short points with an icon each,
     /// and a link. Not a card, so it is not taken for one of the items.
@@ -82,6 +84,8 @@ enum SettingsControl {
     case slider(get: () -> Int, set: (Int) -> Void)
     case accent
     case buttons([(String, () -> Void)])
+    /// Buttons with a text link under one of them (the Marketplace's What's new under Update).
+    case buttonsWithLink([(String, () -> Void)], link: (under: Int, title: String, action: () -> Void))
     case value(String)
     case none
 }
@@ -956,9 +960,44 @@ final class ControlRow: FlippedView {
         var x: CGFloat = 0
         for v in views {
             let s = v.intrinsicContentSize
-            v.frame = NSRect(x: x, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+            // a button with a link under it is taller: the buttons stay level, the link hangs below
+            let buttonH = (v as? ButtonWithLink)?.buttonHeight ?? s.height
+            let top = (min(bounds.height, 32) - buttonH) / 2
+            v.frame = NSRect(x: x, y: max(top, 0), width: s.width, height: s.height)
             x += s.width + 8
         }
+    }
+}
+
+/// A button with a text link centred under it, in a card's row of buttons (What's new under
+/// a package's Update button).
+@MainActor
+final class ButtonWithLink: FlippedView {
+    private let button: PlainButton
+    private let link: LinkLabel
+    var buttonHeight: CGFloat { button.intrinsicContentSize.height }
+
+    init(_ button: PlainButton, link: LinkLabel) {
+        self.button = button
+        self.link = link
+        super.init(frame: .zero)
+        addSubview(button)
+        addSubview(link)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize {
+        let b = button.intrinsicContentSize, l = link.intrinsicContentSize
+        return NSSize(width: max(b.width, l.width), height: b.height + 4 + l.height)
+    }
+
+    override func layout() {
+        super.layout()
+        let b = button.intrinsicContentSize, l = link.intrinsicContentSize
+        button.frame = NSRect(x: (bounds.width - b.width) / 2, y: 0, width: b.width, height: b.height)
+        link.frame = NSRect(x: (bounds.width - l.width) / 2, y: b.height + 4, width: l.width, height: l.height)
     }
 }
 
@@ -1139,7 +1178,8 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
         for (row, resultPage) in zip(source, pages) {
             let v: NSView
             switch row {
-            case .section(let title): v = SectionHeader(title)
+            case .section(let title, let button):
+                v = SectionHeader(title, button: button.map { LinkLabel($0.title, icon: $0.icon, font: Metrics.textSm, action: $0.action) })
             case .intro(let icon, let title, let lead, let points, let button, let link):
                 let b = PlainButton(button.title, action: button.action)
                 b.icon = button.icon
@@ -1212,6 +1252,11 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
             return AccentPicker()
         case .buttons(let list):
             return ControlRow(list.map { PlainButton($0.0, action: $0.1) })
+        case .buttonsWithLink(let list, let link):
+            return ControlRow(list.enumerated().map { i, b in
+                let button = PlainButton(b.0, action: b.1)
+                return i == link.under ? ButtonWithLink(button, link: LinkLabel(link.title, action: link.action)) : button
+            })
         case .value(let text):
             return ValueLabel(text)
         case .none:
@@ -1408,36 +1453,65 @@ final class SectionIntro: FlippedView {
 /// it in the browser. Underlined while the pointer is on it.
 final class LinkLabel: FlippedView {
     private let text: String
-    private let url: URL
+    private let open: () -> Void
+    /// A web page gets the external-link icon; a link that acts in the app does not.
+    private let external: Bool
     private var hovered = false { didSet { needsDisplay = true } }
-    private let font = Metrics.textSm
+    private let font: NSFont
 
     init(_ text: String, url: URL) {
         self.text = text
-        self.url = url
+        self.open = { NSWorkspace.shared.open(url) }
+        self.external = true
+        self.font = Metrics.textSm
         super.init(frame: .zero)
         toolTip = url.absoluteString
         setAccessibilityRole(.link)
         setAccessibilityLabel(text)
     }
 
+    /// An icon before the text, for a text button in the app (the Marketplace's Update all).
+    private var icon: String?
+
+    /// A text button in the app (What's new under a package's Update button, Update all).
+    init(_ text: String, icon: String? = nil, font: NSFont? = nil, action: @escaping () -> Void) {
+        self.text = text
+        self.open = action
+        self.external = false
+        self.icon = icon
+        self.font = font ?? Metrics.textXs
+        super.init(frame: .zero)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(text)
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: Draw.textWidth(text, font: font) + 4 + 14, height: 18) }
+    private var iconWidth: CGFloat { icon == nil ? 0 : 14 + 6 }
+    override var intrinsicContentSize: NSSize { NSSize(width: iconWidth + Draw.textWidth(text, font: font) + (external ? 4 + 14 : 0), height: 18) }
 
     override func draw(_ dirtyRect: NSRect) {
         let color = Palette.of(self).accent
+        if let icon { Draw.icon(icon, in: NSRect(x: 0, y: 0, width: 14, height: bounds.height), size: 14, color: color) }
+        let x = iconWidth
         let w = Draw.textWidth(text, font: font)
         var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         if hovered { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         let h = (text as NSString).size(withAttributes: attrs).height
-        (text as NSString).draw(at: NSPoint(x: 0, y: (bounds.height - h) / 2), withAttributes: attrs)
-        Draw.icon("square-arrow-out-up-right", in: NSRect(x: w + 4, y: 0, width: 14, height: bounds.height), size: 12, color: color)
+        (text as NSString).draw(at: NSPoint(x: x, y: (bounds.height - h) / 2), withAttributes: attrs)
+        if external {
+            Draw.icon("square-arrow-out-up-right", in: NSRect(x: x + w + 4, y: 0, width: 14, height: bounds.height), size: 12, color: color)
+        }
     }
 
-    override func mouseDown(with event: NSEvent) { NSWorkspace.shared.open(url) }
-    override func accessibilityPerformPress() -> Bool { NSWorkspace.shared.open(url); return true }
+    // a web page opens on the press; a link that acts in the app acts on the release inside
+    // it, as a button does, so a press that is dragged away does nothing
+    override func mouseDown(with event: NSEvent) { if external { open() } }
+    override func mouseUp(with event: NSEvent) {
+        if !external, bounds.contains(convert(event.locationInWindow, from: nil)) { open() }
+    }
+    override func accessibilityPerformPress() -> Bool { open(); return true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -1453,11 +1527,23 @@ final class LinkLabel: FlippedView {
 final class SectionHeader: FlippedView {
     let title: String
     let secondary: Bool
+    let button: LinkLabel?
 
-    init(_ title: String, secondary: Bool = false) {
+    init(_ title: String, secondary: Bool = false, button: LinkLabel? = nil) {
         self.title = title
         self.secondary = secondary
+        self.button = button
         super.init(frame: .zero)
+        if let button { addSubview(button) }
+    }
+
+    override func layout() {
+        super.layout()
+        guard let button else { return }
+        // level with the heading (drawn from y 20, 20 high), and in from the right as far as the
+        // cards' own buttons are, so it lines up with them
+        let s = button.intrinsicContentSize
+        button.frame = NSRect(x: bounds.width - 16 - s.width, y: 30 - s.height / 2, width: s.width, height: s.height)
     }
 
     @available(*, unavailable)

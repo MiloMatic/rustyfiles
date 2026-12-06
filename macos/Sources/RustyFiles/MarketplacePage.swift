@@ -1,7 +1,7 @@
 import AppKit
 
 /// Settings › Marketplace: the packages the sources offer and the ones installed, each with
-/// Install, Update, Turn on/off and Uninstall (as other apps' extension managers).
+/// Install, Update and Uninstall (as other apps' extension managers).
 @MainActor
 enum MarketplacePage {
     /// The listings as last read: when the page is shown, and when the folder for the user's own
@@ -74,6 +74,33 @@ enum MarketplacePage {
         }
     }
 
+    /// Update all: the packages with an update, one after the other, each with its own Status
+    /// Center card; one that fails does not stop the others.
+    private static func updateAll(_ offers: [PackageListing]) {
+        busy = String(localized: "Updating \(offers.count) packages…")
+        changed()
+        Task.detached(priority: .userInitiated) {
+            var failed: [String] = []
+            for offer in offers {
+                let name = offer.manifest.name
+                let card = await MainActor.run { StatusCenter.shared.add(title: String(localized: "Installing \(name)"), folder: nil, cancel: nil) }
+                do {
+                    try Marketplace.install(offer)
+                    await MainActor.run { card.succeed() }
+                } catch {
+                    failed.append(error.localizedDescription)
+                    await MainActor.run { card.fail(error.localizedDescription) }
+                }
+            }
+            let problems = failed
+            await MainActor.run {
+                busy = nil
+                problem = problems.isEmpty ? nil : problems.joined(separator: "\n")
+                changed()
+            }
+        }
+    }
+
     /// What the versions after the installed one changed, with the update itself one click away.
     private static func showChanges(_ offer: PackageListing, _ changes: [PackageManifest.Change]) {
         let alert = NSAlert()
@@ -125,28 +152,35 @@ enum MarketplacePage {
         let installed = Marketplace.installed()
         let offered = listed ?? []
 
-        // installed: on or off, they stay on the Mac until uninstalled
-        rows.append(.section(String(localized: "Installed")))
+        // installed: they stay on the Mac until uninstalled; Update all is there while at least
+        // one has an update
+        let updates = installed.compactMap { have in
+            offered.first { $0.manifest.id == have.manifest.id && Addons.newer($0.manifest.version, than: have.manifest.version) }
+        }
+        rows.append(.section(String(localized: "Installed"),
+                             button: updates.isEmpty ? nil : (String(localized: "Update all"), "refresh-cw", { updateAll(updates) })))
         if installed.isEmpty {
             rows.append(.card(title: String(localized: "No packages installed"), detail: String(localized: "Install one from the available packages below."), icon: "package", control: .none))
         }
         for have in installed {
             let m = have.manifest, id = m.id
             var buttons: [(String, () -> Void)] = []
+            // What's new is a text link under the Update button, not a button of its own
+            var link: (under: Int, title: String, action: () -> Void)?
             let offer = offered.first { $0.manifest.id == id }
+            // the card describes the package with the newest manifest known, so a description or
+            // author changed since the installed version shows before the update too
+            var about = m
             if let offer, Addons.newer(offer.manifest.version, than: m.version) {
+                about = offer.manifest
                 let changes = offer.manifest.changes(since: m.version)
                 if !changes.isEmpty {
-                    buttons.append((String(localized: "What's new"), { showChanges(offer, changes) }))
+                    link = (buttons.count, String(localized: "What's new"), { showChanges(offer, changes) })
                 }
                 buttons.append((String(localized: "Update to \(offer.manifest.version)"), { install(offer) }))
             }
-            buttons.append(have.enabled
-                ? (String(localized: "Turn off"), { attempt { try Marketplace.setEnabled(id, false) } })
-                : (String(localized: "Turn on"), { attempt { try Marketplace.setEnabled(id, true) } }))
             buttons.append((String(localized: "Uninstall"), { attempt { try Marketplace.uninstall(id) } }))
-            let state = have.enabled ? String(localized: "Version \(m.version), on") : String(localized: "Version \(m.version), off")
-            rows.append(card(m, state: state, buttons: buttons))
+            rows.append(card(m, about: about, buttons: buttons, link: link))
         }
 
         // available: what the sources offer that is not installed (an uninstalled package is
@@ -160,31 +194,25 @@ enum MarketplacePage {
         }
         for offer in available {
             let m = offer.manifest
-            let state = String(localized: "Version \(m.version), from \(offer.source.name)")
             // a web panel is only for a package of the user's own (Marketplace.install refuses it
             // from anywhere else), so such a listing says so rather than offer a button that fails
             if !(offer.source is LocalPackageSource), !(m.contributes.webPanels ?? []).isEmpty {
-                rows.append(card(m, state: state + " · " + String(localized: "Has a web panel: only from Local packages"), buttons: []))
+                rows.append(card(m, note: String(localized: "Has a web panel: only from Local packages"), buttons: []))
                 continue
             }
-            rows.append(card(m, state: state, buttons: [(String(localized: "Install"), { install(offer) })]))
+            rows.append(card(m, buttons: [(String(localized: "Install"), { install(offer) })]))
         }
         return rows
     }
 
-    /// A package's card: its name, then the state, the author and what it adds, then its description.
-    private static func card(_ m: PackageManifest, state: String, buttons: [(String, () -> Void)]) -> SettingsRow {
-        let adds = [
-            (m.contributes.contextActions ?? []).isEmpty ? nil : String(localized: "right-click actions"),
-            (m.contributes.toolbarFilters ?? []).isEmpty ? nil : String(localized: "a filter in the command bar"),
-            (m.contributes.detailSections ?? []).isEmpty ? nil : String(localized: "a section in the details pane"),
-            (m.contributes.panels ?? []).isEmpty ? nil : String(localized: "a panel"),
-            (m.contributes.webPanels ?? []).isEmpty ? nil : String(localized: "a web panel"),
-        ].compactMap { $0 }
-        var detail = state
-        if let a = m.author { detail += " · " + a }
-        if !adds.isEmpty { detail += " · " + String(localized: "Adds \(adds.joined(separator: ", "))") }
-        if let d = m.description { detail += "\n" + d }
-        return .card(title: m.name, detail: detail, icon: Marketplace.icon(m.contributes.contextActions?.first?.icon ?? m.contributes.toolbarFilters?.first?.icon ?? m.contributes.detailSections?.first?.icon ?? m.contributes.panels?.first?.icon ?? "package"), control: .buttons(buttons))
+    /// A package's card: its name and its description, nothing else (the version, the author and
+    /// the changes are not part of it: what a new version changes is behind What's new).
+    /// `about` gives the name and description (the newest manifest known), `m` the icon. `note`
+    /// is a line that says why a package cannot be installed.
+    private static func card(_ m: PackageManifest, about: PackageManifest? = nil, note: String? = nil, buttons: [(String, () -> Void)],
+                             link: (under: Int, title: String, action: () -> Void)? = nil) -> SettingsRow {
+        let about = about ?? m
+        let detail = [about.description, note].compactMap { $0 }.joined(separator: "\n")
+        return .card(title: about.name, detail: detail.isEmpty ? nil : detail, icon: Marketplace.icon(m.contributes.contextActions?.first?.icon ?? m.contributes.toolbarFilters?.first?.icon ?? m.contributes.detailSections?.first?.icon ?? m.contributes.panels?.first?.icon ?? "package"), control: link.map { .buttonsWithLink(buttons, link: $0) } ?? .buttons(buttons))
     }
 }

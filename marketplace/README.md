@@ -6,8 +6,8 @@ and control itself and only runs those programs. This is the same idea as the ad
 (HyperDownload): a separate program, never a plug-in.
 
 No package comes with rustyfiles: the app has the Marketplace, and every package is one the user
-adds. **Settings › Marketplace** lists the **Installed** packages (on or off, with Update, Turn
-on/off and Uninstall) and the **Available** ones (with Install). Nothing runs until you install
+adds. **Settings › Marketplace** lists the **Installed** packages (with Update, Update all and
+Uninstall) and the **Available** ones (with Install). Nothing runs until you install
 one. Available packages come from two sources:
 
 - **GitHub**: the community's packages, listed by `index.json` in the rustyfiles-packages
@@ -34,7 +34,7 @@ button).
 ~/Library/Application Support/rustyfiles/marketplace/
   source/                         Local packages (the Marketplace's Local packages button opens it): one subfolder (with package.json) or .zip each
   installed/<id>/<version>/       an installed package's files
-  installed/<id>/state.json       {"version": "0.1.0", "enabled": true}
+  installed/<id>/state.json       {"version": "0.1.0"}
 ```
 
 For testing, `RF_MARKETPLACE_DIR` points rustyfiles at another marketplace folder, and
@@ -42,7 +42,7 @@ For testing, `RF_MARKETPLACE_DIR` points rustyfiles at another marketplace folde
 
 Installing unpacks the package next to the version in use. Then it checks the package and
 switches `state.json`, and only after that are the old versions removed, so a failed update
-leaves the old version working. An update keeps the package on or off as it was. When an install
+leaves the old version working. When an install
 is refused is in the [packages guide](https://github.com/MiloMatic/rustyfiles-packages#installing-updating-and-removing).
 
 In code, sources follow the `PackageSource` protocol (`macos/Sources/RustyFiles/Marketplace.swift`):
@@ -92,8 +92,8 @@ rustyfiles holds every panel to limits, so no package can make the window slow h
 written (`PackagePanelLimits` in `PackagePanelSession.swift`):
 
 - A panel's program starts when the panel is shown, and is ended 30 seconds after it is hidden
-  (folded, or another file selected), unless a task of it is running. Turning the package off,
-  removing it or quitting ends it at once.
+  (folded, or another file selected), unless a task of it is running. Removing the package or
+  quitting ends it at once.
 - Lines are read and written off the main thread. Trees that come quickly are drawn once a frame;
   controls with the same `id` are kept, so a slider being dragged is never interrupted.
 - The selection is sent at most every 0.1 s, with at most 1000 paths. A `live` slider sends at

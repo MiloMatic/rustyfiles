@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 
 extension Notification.Name {
-    /// A package was installed, removed, updated, turned on or off.
+    /// A package was installed, removed or updated.
     static let rfMarketplaceChanged = Notification.Name("rustyfiles.marketplaceChanged")
     /// PackageUpdates changed: how many there are, or whether they have been seen.
     static let rfPackageUpdatesChanged = Notification.Name("rustyfiles.packageUpdatesChanged")
@@ -310,18 +310,18 @@ struct RemotePackageSource: PackageSource {
     }
 }
 
-/// An installed package: its manifest, its folder and whether it is on.
+/// An installed package: its manifest and its folder.
 struct InstalledPackage: Sendable {
     let manifest: PackageManifest
     let dir: URL
-    let enabled: Bool
 
     /// A program the manifest names, inside the package's folder.
     func program(_ path: String) -> URL { dir.appendingPathComponent(path) }
 }
 
 enum Marketplace {
-    private struct State: Codable { let version: String; let enabled: Bool }
+    // an older state.json also has "enabled" (from when a package could be turned off): it is ignored
+    private struct State: Codable { let version: String }
 
     static var root: URL {
         if let dir = ProcessInfo.processInfo.environment["RF_MARKETPLACE_DIR"] { return URL(fileURLWithPath: dir, isDirectory: true) }
@@ -384,11 +384,11 @@ enum Marketplace {
         else { return nil }
         let pkg = dir.appendingPathComponent(state.version, isDirectory: true)
         guard let m = try? manifest(in: pkg), m.id == id else { return nil }
-        return InstalledPackage(manifest: m, dir: pkg, enabled: state.enabled)
+        return InstalledPackage(manifest: m, dir: pkg)
     }
 
     /// Installs `listing` (or updates to it): unpacked beside the version in use, checked, then
-    /// made the one in use. An update keeps the package on or off as it was. Blocks.
+    /// made the one in use. Blocks.
     static func install(_ listing: PackageListing) throws {
         let m = listing.manifest
         if let min = m.minAppVersion, Addons.newer(min, than: appVersion) {
@@ -418,19 +418,13 @@ enum Marketplace {
             if (try? fm.contentsOfDirectory(atPath: dir.path))?.isEmpty == true { try? fm.removeItem(at: dir) }
             throw error
         }
-        let enabled = installed(m.id)?.enabled ?? true
         try? fm.removeItem(at: target)
         try fm.moveItem(at: staging, to: target)
-        try writeState(m.id, version: m.version, enabled: enabled)
+        try writeState(m.id, version: m.version)
         // older versions go once the new one is in use
         for old in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where old != m.version && old != "state.json" {
             try? fm.removeItem(at: dir.appendingPathComponent(old))
         }
-    }
-
-    static func setEnabled(_ id: String, _ on: Bool) throws {
-        guard let p = installed(id) else { return }
-        try writeState(id, version: p.manifest.version, enabled: on)
     }
 
     static func uninstall(_ id: String) throws {
@@ -440,10 +434,10 @@ enum Marketplace {
         try FileManager.default.removeItem(at: dir)
     }
 
-    private static func writeState(_ id: String, version: String, enabled: Bool) throws {
+    private static func writeState(_ id: String, version: String) throws {
         let dir = installedDir.appendingPathComponent(id, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try JSONEncoder().encode(State(version: version, enabled: enabled)).write(to: dir.appendingPathComponent("state.json"), options: .atomic)
+        try JSONEncoder().encode(State(version: version)).write(to: dir.appendingPathComponent("state.json"), options: .atomic)
     }
 
     // MARK: reading and checking a package
@@ -524,14 +518,14 @@ enum Marketplace {
     }
 }
 
-/// The installed packages that are on, kept for the menus and the command bar (read again
-/// whenever the Marketplace page changes something).
+/// The installed packages, kept for the menus and the command bar (read again whenever the
+/// Marketplace page changes something).
 @MainActor
 enum EnabledPackages {
-    private(set) static var all: [InstalledPackage] = Marketplace.installed().filter(\.enabled)
+    private(set) static var all: [InstalledPackage] = Marketplace.installed()
 
     static func reload() {
-        all = Marketplace.installed().filter(\.enabled)
+        all = Marketplace.installed()
         NotificationCenter.default.post(name: .rfMarketplaceChanged, object: nil)
     }
 }
