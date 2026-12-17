@@ -415,7 +415,13 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         }
         previewPane.show(URL(fileURLWithPath: p))
         // the packages' sections act on the whole selection (marketplace/README.md)
-        previewPane.sections.onDone = { [weak self] made in self?.reloadSelecting(made) }
+        previewPane.sections.onDone = { [weak self] made in
+            guard let self else { return }
+            // a package that rewrote the shown file itself (Replace file) leaves the same URL, so
+            // show() would keep its old size, dates and picture: read it again
+            if made.contains(URL(fileURLWithPath: p).lastPathComponent) { self.previewPane.reload() }
+            self.reloadSelecting(made)
+        }
         previewPane.showSelection(selectedURLs, folder: url?.isFileURL == true ? url : nil)
     }
 
