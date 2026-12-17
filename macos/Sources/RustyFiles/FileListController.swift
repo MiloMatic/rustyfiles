@@ -2212,9 +2212,10 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     /// Quick Actions ▸, last in the menu and above the Services macOS adds, in Finder's order:
     /// Rotate Left (Rotate Right with ⌥), Markup, the actions of the Marketplace packages that
-    /// are on, Customise…. Finder's own Create PDF, Convert Image and Remove Background are
-    /// Shortcuts actions macOS only gives to Finder (a private entitlement), so a package brings
-    /// those; Markup is the system's editor extension, which any app may use.
+    /// are on, Customise… (System Settings, as in Finder). Finder's own Create PDF, Convert Image
+    /// and Remove Background are Shortcuts actions macOS only gives to Finder (a private
+    /// entitlement), so a package brings those; Markup is the system's editor extension, which
+    /// any app may use.
     private func quickActionsMenu(_ b: MenuBuilder, urls: [URL], exts: [String]) {
         let markup = MenuActions.markupService(for: urls)
         b.separator()
@@ -2240,7 +2241,13 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             }
             PackageActions.addSection(to: m, urls: urls, folder: url?.isFileURL == true ? url : nil) { [weak self] made in self?.reloadSelecting(made) }
             m.separator()
-            m.add(String(localized: "Customise…"), "settings") { AppDelegate.shared.frontController?.openSettings(page: .marketplace) }
+            // as in Finder: System Settings' list of the Quick Actions macOS offers (Finder opens
+            // this address, from its own binary), where they are turned on and off
+            m.add(String(localized: "Customise…"), "settings") {
+                if let u = URL(string: "x-apple.systempreferences:com.apple.ExtensionsPreferences?extensionPointIdentifier=com.apple.finder-quick-actions") {
+                    NSWorkspace.shared.open(u)
+                }
+            }
         }
     }
 
