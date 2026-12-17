@@ -737,7 +737,11 @@ final class FileTableView: NSTableView, NSServicesMenuRequestor {
     /// A point in the Name column well past the end of the item's name. The Name column takes
     /// the list's free width, so in a full folder the only empty space left to right-click
     /// for the folder's own menu (New, Disk usage…) is there, as on Windows (issue 239).
+    /// A selected row is the item's all the way across: most of a short name's row is beside
+    /// the name, and a right-click on the files just selected lost them and their menu, with
+    /// its Quick Actions and Services.
     private func isBesideName(_ p: NSPoint, row r: Int) -> Bool {
+        guard !selectedRowIndexes.contains(r) else { return false }
         let c = column(at: p)
         guard c >= 0, tableColumns[c].identifier.rawValue == ListColumn.name.rawValue,
               let cell = view(atColumn: c, row: r, makeIfNecessary: false) as? NameCellView,

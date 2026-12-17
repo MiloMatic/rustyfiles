@@ -613,6 +613,9 @@ enum SelfTest {
                       "a right-click beside a name opens the folder's menu")
                 check(!menu(atX: col.minX + 40).contains(String(localized: "Disk usage")),
                       "a right-click on a name opens the item's menu")
+                // the right-click on the name selected the row: beside its name it stays the item's
+                check(t.selectedRowIndexes == [0] && !menu(atX: col.maxX - 10).contains(String(localized: "Disk usage")),
+                      "a right-click beside a selected item's name opens the item's menu")
                 wc.close()
                 done()
             }
